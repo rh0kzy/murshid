@@ -1,0 +1,34 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "WABA_ID_1",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15551234567",
+              "phone_number_id": "wa-demo-15551234567"
+            },
+            "messages": [
+              {
+                "from": "971501234567",
+                "id": "wamid.test-location-0001",
+                "timestamp": "1731945840",
+                "type": "location",
+                "location": {
+                  "latitude": 25.0805,
+                  "longitude": 55.1403,
+                  "name": "Marina Gate",
+                  "address": "Dubai Marina, Dubai"
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}

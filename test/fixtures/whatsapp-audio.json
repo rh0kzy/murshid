@@ -1,0 +1,34 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "WABA_ID_1",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15551234567",
+              "phone_number_id": "wa-demo-15551234567"
+            },
+            "messages": [
+              {
+                "from": "971501234567",
+                "id": "wamid.test-audio-0001",
+                "timestamp": "1731945660",
+                "type": "audio",
+                "audio": {
+                  "id": "MEDIA_ID_AUDIO_1",
+                  "mime_type": "audio/ogg; codecs=opus",
+                  "sha256": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+                  "voice": true
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}

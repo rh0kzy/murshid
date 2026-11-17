@@ -1,0 +1,34 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "WABA_ID_1",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15551234567",
+              "phone_number_id": "wa-demo-15551234567"
+            },
+            "messages": [
+              {
+                "from": "971501234567",
+                "id": "wamid.test-image-0001",
+                "timestamp": "1731945720",
+                "type": "image",
+                "image": {
+                  "id": "MEDIA_ID_IMAGE_1",
+                  "mime_type": "image/jpeg",
+                  "sha256": "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+                  "caption": "Is this the marina view apartment?"
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}

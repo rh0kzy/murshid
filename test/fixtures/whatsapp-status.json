@@ -1,0 +1,47 @@
+{
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "WABA_ID_1",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15551234567",
+              "phone_number_id": "wa-demo-15551234567"
+            },
+            "statuses": [
+              {
+                "id": "wamid.mock-1",
+                "status": "delivered",
+                "timestamp": "1731946000",
+                "recipient_id": "971501234567"
+              },
+              {
+                "id": "wamid.mock-1",
+                "status": "read",
+                "timestamp": "1731946010",
+                "recipient_id": "971501234567"
+              },
+              {
+                "id": "wamid.mock-failed",
+                "status": "failed",
+                "timestamp": "1731946020",
+                "recipient_id": "971509999999",
+                "errors": [
+                  {
+                    "code": 131047,
+                    "title": "Re-engagement message",
+                    "message": "Message has not been sent to the recipient because they have not messaged you in the last 24 hours"
+                  }
+                ]
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
+}
