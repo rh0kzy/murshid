@@ -20,12 +20,22 @@ const EnvSchema = z.object({
 
   // LLM provider selection. Only 'mistral' exists today; the interface makes it swappable.
   LLM_PROVIDER: z.enum(['mistral']).default('mistral'),
-  // Required in production. Optional in development because every LLM call site is a stub.
+  // Required in production (chat + embeddings). Optional in development/tests.
   MISTRAL_API_KEY: z.string().min(1).optional(),
+  // Default chat model; a tenant may override it via tenants.reply_config.model.
   MISTRAL_MODEL: z.string().default('mistral-small-latest'),
   EMBEDDING_MODEL: z.string().default('mistral-embed'),
   // Overridable for local mocks/tests.
   MISTRAL_API_BASE_URL: z.string().url().default('https://api.mistral.ai'),
+  // Cost estimation only — adjust to the published price of the selected model.
+  // Values are USD per 1M tokens; they never affect behavior.
+  LLM_INPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.1),
+  LLM_OUTPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.3),
+
+  // Admin API key for every route except webhooks and health checks.
+  // Required in production (min 32 chars). When unset in development the guard
+  // fails closed: admin routes stay inaccessible until a key is configured.
+  ADMIN_API_KEY: z.string().min(32).optional(),
 
   // Meta-style webhook verification. Required for the WhatsApp GET handshake.
   WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),
@@ -66,6 +76,11 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
   }
   if (env.NODE_ENV === 'production' && !env.WHATSAPP_APP_SECRET) {
     throw new Error('WHATSAPP_APP_SECRET is required when NODE_ENV=production (webhook signature verification)');
+  }
+  if (env.NODE_ENV === 'production' && !env.ADMIN_API_KEY) {
+    throw new Error(
+      'ADMIN_API_KEY is required when NODE_ENV=production (admin route authentication, min 32 chars)',
+    );
   }
   if (Buffer.byteLength(decodeEncryptionKey(env.ENCRYPTION_KEY)) !== 32) {
     throw new Error('ENCRYPTION_KEY must decode to exactly 32 bytes (openssl rand -hex 32)');

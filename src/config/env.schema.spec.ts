@@ -32,7 +32,12 @@ describe('env schema validation', () => {
   });
 
   it('rejects MISTRAL_API_KEY missing in production but allows it in development', () => {
-    const prodBase = { ...validEnv, NODE_ENV: 'production', WHATSAPP_APP_SECRET: 'sig-secret' };
+    const prodBase = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      WHATSAPP_APP_SECRET: 'sig-secret',
+      ADMIN_API_KEY: 'k'.repeat(32),
+    };
     expect(() => parseEnv({ ...prodBase })).toThrow(
       /MISTRAL_API_KEY is required when NODE_ENV=production/,
     );
@@ -42,6 +47,22 @@ describe('env schema validation', () => {
         MISTRAL_API_KEY: 'test-key',
       }),
     ).not.toThrow();
+  });
+
+  it('requires a 32+ character ADMIN_API_KEY in production', () => {
+    const prodBase = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      MISTRAL_API_KEY: 'test-key',
+      WHATSAPP_APP_SECRET: 'sig-secret',
+    };
+    expect(() => parseEnv(prodBase)).toThrow(
+      /ADMIN_API_KEY is required when NODE_ENV=production/,
+    );
+    expect(() => parseEnv({ ...prodBase, ADMIN_API_KEY: 'too-short' })).toThrow(
+      /Invalid environment configuration/,
+    );
+    expect(() => parseEnv({ ...prodBase, ADMIN_API_KEY: 'k'.repeat(32) })).not.toThrow();
   });
 
   it('rejects WHATSAPP_APP_SECRET missing in production', () => {

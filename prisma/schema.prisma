@@ -36,6 +36,7 @@ enum ListingStatus {
 enum ConversationStatus {
   open
   waiting_human
+  handed_off
   closed
 }
 
@@ -60,6 +61,15 @@ enum HandoffReason {
   hot_lead
   customer_requested
   off_hours
+  retrieval_unavailable
+  negative_sentiment
+  complaint
+  negotiation
+  legal_mortgage_visa
+  repeated_failure
+  verifier_mismatch
+  media_unsupported
+  loop_limit
   other
 }
 
@@ -82,6 +92,9 @@ model Tenant {
   escalation     Json     @map("escalation")
   // Retrieval confidence thresholds: { high, low, gap } (optional override).
   retrievalConfig Json?   @map("retrieval_config")
+  // Reply engine configuration: gate, debounce, loop limits, handoff rules,
+  // holding messages, media policy (optional override; see reply/reply.config.ts).
+  replyConfig    Json?    @map("reply_config")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -162,6 +175,14 @@ model Conversation {
   channelContactRef String            @map("channel_contact_ref")
   language          String?
   status            ConversationStatus @default(open)
+  // Rolling short summary maintained by the reply engine (no extra LLM call).
+  summary           String?
+  // Extracted entities persisted across turns so the customer never repeats.
+  entities          Json?
+  // Set when the customer sends an opt-out word; replies stop permanently.
+  optOutAt          DateTime?         @map("opt_out_at")
+  // Consecutive turns the bot could not understand (feeds repeated_failure).
+  unclearTurns      Int               @default(0) @map("unclear_turns")
   // Anchor of the 24-hour customer service window (last inbound message).
   lastInboundAt     DateTime?         @map("last_inbound_at")
   createdAt         DateTime          @default(now()) @map("created_at")
@@ -225,6 +246,10 @@ model Message {
   // Outbound delivery lifecycle (null for inbound messages).
   deliveryStatus    DeliveryStatus?    @map("delivery_status")
   failureReason     String?            @map("failure_reason")
+  // Debounced turn processing: claimed inbound messages are stamped so a
+  // concurrent worker cannot reply to them twice.
+  replyTurnAt       DateTime?          @map("reply_turn_at")
+  replyTurnId       String?            @map("reply_turn_id")
   createdAt         DateTime           @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -232,6 +257,7 @@ model Message {
   // Inbound dedupe: one provider message id can never create two messages.
   @@unique([providerMessageId])
   @@index([tenantId, conversationId])
+  @@index([conversationId, direction, replyTurnAt])
   @@index([tenantId])
   @@map("messages")
 }
@@ -295,6 +321,9 @@ model UsageLog {
   model        String?
   costEstimate Decimal?  @map("cost_estimate") @db.Decimal(12, 6)
   conversationId String? @map("conversation_id")
+  // Pipeline step that produced the usage: understanding | generation | embedding.
+  step         String?
+  latencyMs    Int?      @map("latency_ms")
   createdAt    DateTime  @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
