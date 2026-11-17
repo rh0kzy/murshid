@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ChannelsModule } from '../channels/channels.module';
+import { ConversationsModule } from '../conversations/conversations.module';
+import { UsageModule } from '../usage/usage.module';
 import { PipelineOrchestrator } from './pipeline.orchestrator';
 import { ConfidenceCheckStep } from './steps/confidence-check.step';
 import { DedupeStep } from './steps/dedupe.step';
@@ -9,6 +12,7 @@ import { SentimentStep } from './steps/sentiment.step';
 import { VoiceTranscriptionStep } from './steps/voice-transcription.step';
 
 @Module({
+  imports: [ChannelsModule, ConversationsModule, UsageModule],
   providers: [
     PipelineOrchestrator,
     DedupeStep,

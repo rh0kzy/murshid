@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import type { InboundMessageJob } from './inbound-message.job';
-import type { PipelineStep } from './pipeline-step.interface';
+import { correlation } from '../common/correlation';
+import type { PipelineContext } from './pipeline-step.interface';
+import { PipelineStep } from './pipeline-step.interface';
 import { runPipelineSteps } from './pipeline.runner';
 import { ConfidenceCheckStep } from './steps/confidence-check.step';
 import { DedupeStep } from './steps/dedupe.step';
@@ -44,11 +45,11 @@ export class PipelineOrchestrator {
     ];
   }
 
-  process(job: InboundMessageJob): Promise<void> {
-    return runPipelineSteps(this.steps, {
-      job,
-      tenantId: job.tenantId ?? undefined,
-      conversationId: job.conversationId,
+  process(context: PipelineContext): Promise<void> {
+    correlation.patch({
+      tenantId: context.tenantId,
+      conversationId: context.conversationId,
     });
+    return runPipelineSteps(this.steps, context);
   }
 }

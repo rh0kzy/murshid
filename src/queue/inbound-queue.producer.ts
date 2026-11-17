@@ -1,31 +1,34 @@
-import type { OnModuleDestroy } from '@nestjs/common';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import type Redis from 'ioredis';
+import Redis from 'ioredis';
 import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
-import type { InboundMessageJob } from '../pipeline/inbound-message.job';
+import type { WebhookEnvelopeJob } from './webhook-envelope.job';
 
 export const INBOUND_QUEUE = 'inbound';
 export const REDIS_CONNECTION = 'REDIS_CONNECTION';
 
 /**
- * BullMQ producer. Webhook handlers only do validation and enqueue here;
- * every heavy step (dedupe, transcription, LLM...) happens in the consumer.
+ * BullMQ producer. The webhook handler only verifies and enqueues here;
+ * everything else (parse, tenant resolution, dedupe, persistence, pipeline)
+ * happens in the consumer.
  */
 @Injectable()
 export class InboundQueueProducer implements OnModuleDestroy {
-  private readonly queue: Queue<InboundMessageJob>;
+  private readonly queue: Queue<WebhookEnvelopeJob>;
 
-  constructor(@Inject(REDIS_CONNECTION) connection: Redis, @Inject(ENV) env: Env) {
-    this.queue = new Queue<InboundMessageJob>(INBOUND_QUEUE, {
+  constructor(
+    @Inject(REDIS_CONNECTION) connection: Redis,
+    @Inject(ENV) env: Env,
+  ) {
+    this.queue = new Queue<WebhookEnvelopeJob>(INBOUND_QUEUE, {
       connection,
       prefix: `murshid:${env.NODE_ENV}`,
     });
   }
 
-  async enqueueInboundMessage(job: InboundMessageJob): Promise<string> {
-    const created = await this.queue.add('inbound-message', job, {
+  async enqueueWebhookEnvelope(job: WebhookEnvelopeJob): Promise<string> {
+    const created = await this.queue.add('webhook-envelope', job, {
       removeOnComplete: 100,
       removeOnFail: 1_000,
       attempts: 3,

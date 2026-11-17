@@ -6,23 +6,41 @@ import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
 import { logger } from '../common/logger';
 import { correlation } from '../common/correlation';
-import type { InboundMessageJob } from '../pipeline/inbound-message.job';
+import { maskPhoneNumber, safeMessageRef } from '../common/pii';
+import { ChannelRegistry } from '../channels/channel.registry';
+import type { InboundEvent, StatusEvent } from '../channels/channel-connector.interface';
+import { TenantsService } from '../tenants/tenants.service';
+import { ConversationsService } from '../conversations/conversations.service';
+import { UsageService } from '../usage/usage.service';
 import { PipelineOrchestrator } from '../pipeline/pipeline.orchestrator';
+import type { PipelineContext } from '../pipeline/pipeline-step.interface';
+import type { WebhookEnvelopeJob } from './webhook-envelope.job';
 import { INBOUND_QUEUE, REDIS_CONNECTION } from './inbound-queue.producer';
 
 /**
- * Consumer for the `inbound` queue. Runs the ordered pipeline per message.
- * Deliberately empty of business logic: the pipeline steps are skeletons.
+ * Consumer for the `inbound` queue. Per webhook envelope:
+ *
+ *   parse (channel connector) → status receipts applied → for each message:
+ *   tenant resolution (phone_number_id → tenant_channels) → persistence with
+ *   wamid dedupe → usage counters → mark-as-read (best effort) → pipeline.
+ *
+ * Unknown phone_number_id: warn + drop safely (no crash, no cross-tenant
+ * fallback). Meta retries webhooks: duplicates are absorbed by the unique
+ * constraint on messages.provider_message_id.
  */
 @Injectable()
 export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
-  private worker?: Worker<InboundMessageJob>;
+  private worker?: Worker<WebhookEnvelopeJob>;
   private queueEvents?: QueueEvents;
   private workerConnection?: Redis;
 
   constructor(
     @Inject(REDIS_CONNECTION) private readonly connection: Redis,
     @Inject(ENV) private readonly env: Env,
+    private readonly channels: ChannelRegistry,
+    private readonly tenants: TenantsService,
+    private readonly conversations: ConversationsService,
+    private readonly usage: UsageService,
     private readonly pipeline: PipelineOrchestrator,
   ) {}
 
@@ -36,23 +54,16 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
       prefix: `murshid:${this.env.NODE_ENV}`,
     });
 
-    this.worker = new Worker<InboundMessageJob>(
+    this.worker = new Worker<WebhookEnvelopeJob>(
       INBOUND_QUEUE,
-      async (job) => {
-        const payload = job.data;
-        // Tenant-scoped logging for the whole job execution.
-        return correlation.run(
-          {
-            requestId: `job-${job.id ?? crypto.randomUUID()}`,
-            tenantId: payload.tenantId ?? undefined,
-            conversationId: payload.conversationId,
-          },
+      async (job) =>
+        correlation.run(
+          { requestId: `job-${job.id ?? crypto.randomUUID()}` },
           async () => {
-            logger.info({ msg: 'processing inbound message', jobId: job.id });
-            await this.pipeline.process(payload);
+            logger.info({ msg: 'processing webhook envelope', jobId: job.id });
+            await this.processEnvelope(job.data);
           },
-        );
-      },
+        ),
       {
         connection: this.workerConnection,
         prefix: `murshid:${this.env.NODE_ENV}`,
@@ -70,6 +81,131 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
     this.worker.on('completed', (job) => {
       logger.debug({ msg: 'inbound job completed', jobId: job.id });
     });
+  }
+
+  /** Visible for tests; BullMQ calls it via the worker above. */
+  async processEnvelope(job: WebhookEnvelopeJob): Promise<void> {
+    const connector = this.channels.get(job.channel);
+    const { messages, statuses } = connector.parseInbound(job.rawPayload);
+
+    for (const status of statuses) {
+      await this.applyStatus(job.channel, status);
+    }
+    for (const message of messages) {
+      await this.processMessage(job.channel, message);
+    }
+  }
+
+  /** Apply a delivery receipt to the outbound message we previously sent. */
+  private async applyStatus(channel: StatusEvent['channel'], status: StatusEvent): Promise<void> {
+    // Statuses carry no tenant routing; the outbound row is found globally
+    // by its wamid but the update is tenant-guarded via the row we resolve.
+    const known = await this.conversations.resolveTenantByOutboundProviderId(
+      status.providerMessageId,
+    );
+    if (!known) {
+      logger.warn({
+        msg: 'status update for unknown outbound message, dropping',
+        messageRef: safeMessageRef(status.providerMessageId),
+        status: status.status,
+      });
+      return;
+    }
+    return correlation.run(
+      { requestId: correlation.get()?.requestId ?? 'status', tenantId: known.tenantId },
+      async () => {
+        const updated = await this.conversations.updateOutboundStatus(
+          known.tenantId,
+          status.providerMessageId,
+          status.status,
+          status.failureReason,
+        );
+        logger.info({
+          msg: 'outbound status updated',
+          tenantId: known.tenantId,
+          messageRef: safeMessageRef(status.providerMessageId),
+          status: status.status,
+          applied: updated,
+        });
+      },
+    );
+  }
+
+  /** Tenant resolution + persistence + pipeline for one inbound message. */
+  private async processMessage(channel: InboundEvent['channel'], event: InboundEvent): Promise<void> {
+    // Tenant routing: the phone_number_id MUST exist in tenant_channels.
+    const tenant = await this.tenants.findByChannelAccountRef(channel, event.accountRef);
+    if (!tenant) {
+      logger.warn({
+        msg: 'unknown phone_number_id, message dropped safely',
+        channel,
+        accountRef: event.accountRef,
+        messageRef: safeMessageRef(event.providerMessageId),
+      });
+      return;
+    }
+
+    return correlation.run(
+      { requestId: correlation.get()?.requestId ?? 'msg', tenantId: tenant.id },
+      async () => {
+        const { conversation, createdConversation } = await this.conversations.findOrCreateByContact(
+          tenant.id,
+          channel,
+          event.senderRef,
+        );
+
+        const persisted = await this.conversations.appendMessage(tenant.id, conversation.id, {
+          direction: 'inbound',
+          channel,
+          type: event.type,
+          providerMessageId: event.providerMessageId,
+          body: event.text,
+          mediaId: event.mediaId,
+          mediaMimeType: event.mediaMimeType,
+        });
+
+        if (!persisted.wasCreated) {
+          // Same wamid already persisted (Meta retry) — harmlessly absorb.
+          logger.info({
+            msg: 'duplicate inbound message absorbed (webhook retry)',
+            tenantId: tenant.id,
+            messageRef: safeMessageRef(event.providerMessageId),
+          });
+          return;
+        }
+
+        await this.usage.record(tenant.id, { kind: 'message', conversationId: conversation.id });
+        if (createdConversation) {
+          await this.usage.record(tenant.id, { kind: 'conversation', conversationId: conversation.id });
+        }
+
+        // Best effort; a failed read receipt must not stop the pipeline.
+        await this.channels
+          .get(channel)
+          .markAsRead({
+            tenantId: tenant.id,
+            accountRef: event.accountRef,
+            providerMessageId: event.providerMessageId,
+          })
+          .catch(() => undefined);
+
+        const context: PipelineContext = {
+          tenantId: tenant.id,
+          conversationId: conversation.id,
+          messageId: persisted.message.id,
+          event,
+        };
+        logger.info({
+          msg: 'inbound message persisted, starting pipeline',
+          tenantId: tenant.id,
+          conversationId: conversation.id,
+          type: event.type,
+          senderRef: maskPhoneNumber(event.senderRef),
+          messageRef: safeMessageRef(event.providerMessageId),
+        });
+        await this.pipeline.process(context);
+      },
+    );
   }
 
   async onModuleDestroy(): Promise<void> {

@@ -1,13 +1,20 @@
-import type { InboundMessageJob } from './inbound-message.job';
+import type { InboundEvent } from '../channels/channel-connector.interface';
 
 /**
  * Shared mutable context threaded through the ordered pipeline steps.
- * Each step fills in what it is responsible for.
- */
-export interface PipelineContext {
-  job: InboundMessageJob;
-  tenantId?: string;
-  conversationId?: string;
+ * Built by the queue consumer AFTER tenant resolution and persistence;
+ * each step fills in what it is responsible for.
+ */export interface PipelineContext {
+  tenantId: string;
+  conversationId: string;
+  /** Persisted inbound message id (messages table). */
+  messageId: string;
+  /** Normalized channel event (already parsed). */
+  event: InboundEvent;
+
+  /** Set by the dedupe step: remaining steps are skipped. */
+  duplicate?: boolean;
+
   /** ISO 639-1 language detected for the inbound message. */
   language?: string;
   /** 'positive' | 'neutral' | 'negative' after the sentiment step. */

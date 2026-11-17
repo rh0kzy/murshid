@@ -1,19 +1,33 @@
 import { Injectable } from '@nestjs/common';
-import { NotImplementedError } from '../../common/not-implemented.error';
-import type { PipelineContext, PipelineStep } from '../pipeline-step.interface';
+import { PrismaService } from '../../common/prisma.service';
+import { logger } from '../../common/logger';
+import { safeMessageRef } from '../../common/pii';
+import { PipelineContext, PipelineStep } from '../pipeline-step.interface';
 
 /**
- * Step 1 — dedupe. Check messages by provider_message_id (unique index)
- * and short-circuit duplicates before any LLM or retrieval cost.
+ * Step 1 — dedupe. Defensive re-check on the provider message id (unique
+ * index). The consumer already dedupes at persistence time; this guard also
+ * covers replayed/failed-and-retried BullMQ jobs. Meta retries webhooks, so
+ * duplicates must be harmless.
  */
 @Injectable()
 export class DedupeStep implements PipelineStep {
   readonly name = 'dedupe';
 
-  async execute(_context: PipelineContext): Promise<void> {
-    // TODO(pipeline/dedupe): insert-or-check messages.provider_message_id;
-    // if the row already exists, mark the context as duplicate and skip
-    // the remaining steps. TODO(conversations): create conversation + message row.
-    throw new NotImplementedError('DedupeStep');
+  constructor(private readonly prisma: PrismaService) {}
+
+  async execute(context: PipelineContext): Promise<void> {
+    const wamid = context.event.providerMessageId;
+    const existing = await this.prisma.message.findUnique({
+      where: { providerMessageId: wamid },
+      select: { id: true },
+    });
+    if (existing && existing.id !== context.messageId) {
+      logger.info({
+        msg: 'duplicate inbound message, skipping pipeline',
+        messageRef: safeMessageRef(wamid),
+      });
+      context.duplicate = true;
+    }
   }
 }
