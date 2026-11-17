@@ -1,37 +1,41 @@
-/**
- * Listings knowledge base — RAG over the tenant's listings.
- * The embedding column is NOT in the Prisma schema: it is managed by raw
- * SQL migration (pgvector) and touched only through $queryRaw here, which
- * keeps Prisma types clean and the vector ops explicit.
- */
-export interface KnowledgeMatch {
-  listingId: string;
-  reference: string;
-  title: string;
-  /** Cosine similarity score, higher = more similar. */
-  score: number;
-}
+import type { ListingEmbeddingInput } from './embedding-text';
+import type {
+  RetrievalInput,
+  RetrievalResult,
+} from './retrieval.types';
 
+/**
+ * Knowledge base: tenant-scoped listings + FAQ chunks, embedding management
+ * and hybrid retrieval (structured filters → vector similarity).
+ * Embedding columns live outside Prisma (raw SQL + pgvector); all vector ops
+ * go through $queryRaw.
+ */
 export interface KnowledgeService {
   /**
-   * TODO(knowledge): embed the listing description + structured fields and
-   * persist into listings.embedding via $queryRaw
-   * (`UPDATE listings SET embedding = $1::vector WHERE id = $2 AND tenant_id = $3`).
+   * Embed (or re-embed) one listing. Builds the deterministic embedding text
+   * from structured fields + descriptions (+ area aliases), skips the model
+   * call when the content hash is unchanged. Returns true when embedding ran.
    */
-  embedListing(tenantId: string, listingId: string, text: string): Promise<void>;
+  embedListing(tenantId: string, listingId: string): Promise<boolean>;
+
+  /** Same contract for FAQ chunks. Returns true when embedding ran. */
+  embedFaqChunk(tenantId: string, chunkId: string): Promise<boolean>;
+
+  /** Re-embed all active listings + FAQ chunks of a tenant. Queued internally. */
+  reembedTenant(tenantId: string): Promise<{ listings: number; faqs: number }>;
 
   /**
-   * TODO(knowledge): similarity search, strictly tenant-scoped:
-   *   SELECT id, reference, title, 1 - (embedding <=> $1::vector) AS score
-   *   FROM listings
-   *   WHERE tenant_id = $2 AND status = 'active'
-   *   ORDER BY embedding <=> $1::vector
-   *   LIMIT $3;
-   * The HNSW index (vector_cosine_ops) from the pgvector migration serves this.
+   * Hybrid retrieval. Never throws for provider/DB failures: an explicit
+   * { unavailable: true } result is returned so the pipeline can hand off.
    */
-  searchSimilar(
-    tenantId: string,
-    queryEmbedding: number[],
-    limit: number,
-  ): Promise<KnowledgeMatch[]>;
+  retrieve(input: RetrievalInput): Promise<RetrievalResult>;
 }
+
+/** Internal: embed a batch of texts and persist vectors (used by the queue). */
+export interface EmbeddingJobPayload {
+  kind: 'listing' | 'faq';
+  tenantId: string;
+  id: string;
+}
+
+export type { ListingEmbeddingInput };
