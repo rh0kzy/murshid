@@ -198,6 +198,11 @@ Finally, *Webhook fields*: subscribe to the **messages** field.
 
 *WhatsApp → API Setup → To*: add the phone number you will write from (test numbers only deliver to recipients added in the dashboard).
 
+> If you run the app through `docker compose --profile dev`, make sure `.env` has
+> `GRAPH_API_BASE_URL=https://graph.facebook.com` (the default) — inside the container,
+> `localhost` would point at the container itself. Use `http://localhost:4000` only
+> when running the app on the host together with `scripts/mock-graph-api.mjs`.
+
 ### 5. Test with your phone
 
 1. Send a WhatsApp message (text, or a voice note) to the test number.

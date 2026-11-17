@@ -36,6 +36,10 @@ services:
       context: .
       dockerfile: Dockerfile
       target: development
+    # Secrets (ENCRYPTION_KEY, WHATSAPP_APP_SECRET...) come from the local .env.
+    # The image itself never contains them (see .dockerignore).
+    env_file:
+      - .env
     environment:
       NODE_ENV: development
       PORT: 3000
