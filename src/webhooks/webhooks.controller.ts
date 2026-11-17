@@ -10,7 +10,8 @@ import {
   Req,
   UseFilters,
 } from '@nestjs/common';
-import type { RawBodyRequest, Request } from 'express';
+import type { RawBodyRequest } from '@nestjs/common';
+import type { Request } from 'express';
 import { logger } from '../common/logger';
 import { correlation } from '../common/correlation';
 import { ChannelRegistry } from '../channels/channel.registry';
