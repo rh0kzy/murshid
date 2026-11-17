@@ -7,9 +7,41 @@ export interface ConversationRecord {
   channel: ChannelName;
   channelContactRef: string;
   language?: string;
-  status: 'open' | 'waiting_human' | 'closed';
+  status: ConversationStatusValue;
+  /** Rolling short summary maintained by the reply engine. */
+  summary?: string;
+  /** Extracted lead entities persisted across turns. */
+  entities?: Record<string, unknown>;
+  optOutAt?: Date;
+  unclearTurns?: number;
   /** Anchor of the 24-hour customer service window (last inbound message). */
   lastInboundAt?: Date;
+}
+
+export type ConversationStatusValue = 'open' | 'waiting_human' | 'handed_off' | 'closed';
+
+export interface ConversationState {
+  id: string;
+  tenantId: string;
+  channel: ChannelName;
+  channelContactRef: string;
+  language?: string;
+  status: ConversationStatusValue;
+  summary?: string;
+  entities?: Record<string, unknown>;
+  optOutAt?: Date;
+  unclearTurns: number;
+  lastInboundAt?: Date;
+}
+
+/** Minimal message shape used to rebuild conversation memory for prompts. */
+export interface ConversationMessage {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  type: InboundEventType;
+  body?: string;
+  providerMessageId?: string;
+  createdAt: Date;
 }
 
 /** Messages belong to conversations; direction is from the tenant's perspective. */

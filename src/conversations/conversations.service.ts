@@ -8,7 +8,10 @@ import type {
   PersistedMessage,
 } from './conversations.service.interface';
 import type {
+  ConversationMessage,
   ConversationRecord,
+  ConversationState,
+  ConversationStatusValue,
   MessageRecord,
   OutboundMessageInput,
 } from './conversations.types';
@@ -163,6 +166,121 @@ export class ConversationsService implements ConversationsServiceInterface {
     };
   }
 
+  async getState(tenantId: string, conversationId: string): Promise<ConversationState | null> {
+    const row = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, tenantId },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      tenantId: row.tenantId,
+      channel: row.channel as ChannelName,
+      channelContactRef: row.channelContactRef,
+      language: row.language ?? undefined,
+      status: row.status as ConversationStatusValue,
+      summary: row.summary ?? undefined,
+      entities:
+        row.entities && typeof row.entities === 'object'
+          ? (row.entities as Record<string, unknown>)
+          : undefined,
+      optOutAt: row.optOutAt ?? undefined,
+      unclearTurns: row.unclearTurns,
+      lastInboundAt: row.lastInboundAt ?? undefined,
+    };
+  }
+
+  async getRecentMessages(
+    tenantId: string,
+    conversationId: string,
+    limit: number,
+  ): Promise<ConversationMessage[]> {
+    const rows = await this.prisma.message.findMany({
+      where: { tenantId, conversationId, body: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      take: Math.max(0, Math.min(limit, 50)),
+      select: {
+        id: true,
+        direction: true,
+        type: true,
+        body: true,
+        providerMessageId: true,
+        createdAt: true,
+      },
+    });
+    return rows.reverse().map((row) => ({
+      id: row.id,
+      direction: row.direction as ConversationMessage['direction'],
+      type: row.type as ConversationMessage['type'],
+      body: row.body ?? undefined,
+      providerMessageId: row.providerMessageId ?? undefined,
+      createdAt: row.createdAt,
+    }));
+  }
+
+  async saveReplyMemory(
+    tenantId: string,
+    conversationId: string,
+    memory: {
+      language?: string;
+      summary?: string;
+      entities?: Record<string, unknown>;
+      unclearTurns?: number;
+    },
+  ): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, tenantId },
+      data: {
+        ...(memory.language ? { language: memory.language } : {}),
+        ...(memory.summary !== undefined ? { summary: memory.summary.slice(0, 2_000) } : {}),
+        ...(memory.entities !== undefined
+          ? { entities: memory.entities as unknown as object }
+          : {}),
+        ...(memory.unclearTurns !== undefined ? { unclearTurns: memory.unclearTurns } : {}),
+      },
+    });
+  }
+
+  async markOptOut(tenantId: string, conversationId: string): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, tenantId },
+      data: { optOutAt: new Date(), status: 'closed' },
+    });
+  }
+
+  async setStatus(
+    tenantId: string,
+    conversationId: string,
+    status: ConversationStatusValue,
+  ): Promise<void> {
+    await this.prisma.conversation.updateMany({
+      where: { id: conversationId, tenantId },
+      data: { status },
+    });
+  }
+
+  async countOutboundSince(
+    tenantId: string,
+    conversationId: string,
+    since: Date,
+  ): Promise<number> {
+    return this.prisma.message.count({
+      where: {
+        tenantId,
+        conversationId,
+        direction: 'outbound',
+        createdAt: { gte: since },
+      },
+    });
+  }
+
+  async resume(tenantId: string, conversationId: string): Promise<boolean> {
+    const updated = await this.prisma.conversation.updateMany({
+      where: { id: conversationId, tenantId, status: 'handed_off' },
+      data: { status: 'open' },
+    });
+    return updated.count > 0;
+  }
+
   private toConversation(row: Conversation): ConversationRecord {
     return {
       id: row.id,
@@ -170,7 +288,14 @@ export class ConversationsService implements ConversationsServiceInterface {
       channel: row.channel as ChannelName,
       channelContactRef: row.channelContactRef,
       language: row.language ?? undefined,
-      status: row.status as ConversationRecord['status'],
+      status: row.status as ConversationStatusValue,
+      summary: row.summary ?? undefined,
+      entities:
+        row.entities && typeof row.entities === 'object'
+          ? (row.entities as Record<string, unknown>)
+          : undefined,
+      optOutAt: row.optOutAt ?? undefined,
+      unclearTurns: row.unclearTurns,
       lastInboundAt: row.lastInboundAt ?? undefined,
     };
   }

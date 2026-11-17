@@ -1,5 +1,5 @@
 import type { ChannelName } from '../channels/channel-connector.interface';
-import type { TenantRecord } from './tenant.types';
+import type { TenantRecord, TenantReplySettings } from './tenant.types';
 
 /**
  * Tenant-scoped access to agency configuration. Every method takes an
@@ -19,6 +19,9 @@ export interface TenantsService {
     name: string;
     retrievalConfig?: unknown;
   } | null>;
+
+  /** Full reply configuration (tone, hours, merged reply_config). */
+  getReplySettings(tenantId: string): Promise<TenantReplySettings | null>;
 }
 
 /**

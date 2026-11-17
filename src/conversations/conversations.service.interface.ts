@@ -1,5 +1,12 @@
 import type { ChannelName } from '../channels/channel-connector.interface';
-import type { ConversationRecord, MessageRecord, OutboundMessageInput } from './conversations.types';
+import type {
+  ConversationMessage,
+  ConversationRecord,
+  ConversationState,
+  ConversationStatusValue,
+  MessageRecord,
+  OutboundMessageInput,
+} from './conversations.types';
 
 /** Duration of the Meta free-form messaging window, in hours. */
 export const CUSTOMER_SERVICE_WINDOW_HOURS = 24;
@@ -77,4 +84,42 @@ export interface ConversationsService {
     allowed: boolean;
     lastInboundAt: Date | null;
   }>;
+
+  /** Tenant-scoped conversation state for the reply engine. */
+  getState(tenantId: string, conversationId: string): Promise<ConversationState | null>;
+
+  /** Recent messages in chronological order (both directions, text only). */
+  getRecentMessages(
+    tenantId: string,
+    conversationId: string,
+    limit: number,
+  ): Promise<ConversationMessage[]>;
+
+  /** Persist rolling summary + merged entities + unclear-turn counter. */
+  saveReplyMemory(
+    tenantId: string,
+    conversationId: string,
+    memory: {
+      language?: string;
+      summary?: string;
+      entities?: Record<string, unknown>;
+      unclearTurns?: number;
+    },
+  ): Promise<void>;
+
+  /** Record an opt-out and stop further replies. */
+  markOptOut(tenantId: string, conversationId: string): Promise<void>;
+
+  /** Update the conversation lifecycle state (open / handed_off / closed...). */
+  setStatus(
+    tenantId: string,
+    conversationId: string,
+    status: ConversationStatusValue,
+  ): Promise<void>;
+
+  /** Outbound replies in the last hour (loop protection). */
+  countOutboundSince(tenantId: string, conversationId: string, since: Date): Promise<number>;
+
+  /** Human resumes a handed-off conversation (admin route). */
+  resume(tenantId: string, conversationId: string): Promise<boolean>;
 }

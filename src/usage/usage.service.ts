@@ -24,6 +24,8 @@ export class UsageService implements UsageServiceInterface {
           model: input.model,
           costEstimate: input.costEstimate ?? 0,
           conversationId: input.conversationId,
+          step: input.step,
+          latencyMs: input.latencyMs,
         },
       });
     } catch (error) {

@@ -10,6 +10,10 @@ export interface UsageRecordInput {
   /** Cost estimate in USD computed from provider pricing at write time. */
   costEstimate?: number;
   conversationId?: string;
+  /** Pipeline step that produced the usage: understanding | generation. */
+  step?: string;
+  /** Wall-clock latency of that step, in milliseconds. */
+  latencyMs?: number;
 }
 
 export interface UsageService {

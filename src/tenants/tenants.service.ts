@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
+import { resolveReplyConfig } from '../reply/reply.config';
 import type { ChannelName } from '../channels/channel-connector.interface';
 import type {
   TenantsService as TenantsServiceInterface,
   TenantChannelConfig,
 } from './tenants.service.interface';
-import type { TenantRecord } from './tenant.types';
+import type { TenantRecord, TenantReplySettings } from './tenant.types';
 
 /**
  * Prisma-backed tenant lookup. Only lookups that feed the webhook
@@ -54,6 +55,23 @@ export class TenantsService implements TenantsServiceInterface {
       slug: tenant.slug,
       name: tenant.name,
       retrievalConfig: tenant.retrievalConfig ?? undefined,
+    };
+  }
+
+  async getReplySettings(tenantId: string): Promise<TenantReplySettings | null> {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) return null;
+    return {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      languages: (tenant.languages as string[]) ?? ['ar', 'en'],
+      timezone: tenant.timezone,
+      tone: tenant.tone,
+      openingHours: tenant.openingHours,
+      escalation: tenant.escalation,
+      retrievalConfig: tenant.retrievalConfig,
+      replyConfig: resolveReplyConfig(tenant.replyConfig),
     };
   }
 
