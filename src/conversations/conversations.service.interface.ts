@@ -1,20 +1,80 @@
-import type { ConversationRecord, MessageRecord } from './conversations.types';
+import type { ChannelName } from '../channels/channel-connector.interface';
+import type { ConversationRecord, MessageRecord, OutboundMessageInput } from './conversations.types';
+
+/** Duration of the Meta free-form messaging window, in hours. */
+export const CUSTOMER_SERVICE_WINDOW_HOURS = 24;
+
+/**
+ * Pure 24-hour customer service window check: free-form replies are only
+ * allowed within 24h after the END USER's last inbound message.
+ * Unit-tested in isolation; failure mode is "blocked" (never allow).
+ */
+export function isWithinCustomerServiceWindow(
+  lastInboundAt: Date | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!lastInboundAt) return false;
+  const elapsedMs = now.getTime() - lastInboundAt.getTime();
+  // Future timestamps (clock skew) count as inside the window.
+  return elapsedMs <= CUSTOMER_SERVICE_WINDOW_HOURS * 60 * 60 * 1000;
+}
 
 /**
  * Conversation persistence. All methods take tenantId explicitly — the
  * service must never touch rows of another tenant.
  */
+export interface PersistedMessage {
+  message: MessageRecord;
+  /** False when a message with the same provider id already existed (Meta retry). */
+  wasCreated: boolean;
+  /** True when this call created the parent conversation (first contact). */
+  createdConversation: boolean;
+}
+
 export interface ConversationsService {
-  /** Find or create the thread for (tenant, channel, contact). TODO(conversations). */
+  /** Find or create the thread for (tenant, channel, contact). */
   findOrCreateByContact(
     tenantId: string,
-    channel: string,
+    channel: ChannelName,
     channelContactRef: string,
-  ): Promise<ConversationRecord>;
+  ): Promise<{ conversation: ConversationRecord; createdConversation: boolean }>;
 
-  /** TODO(conversations): persist one message; used by the dedupe step (provider id unique). */
+  /**
+   * Persist one message. Dedupe by provider_message_id (unique index):
+   * a Meta webhook retry returns the EXISTING row instead of failing or
+   * duplicating — duplicates must be harmless.
+   */
   appendMessage(
+    tenantId: string,
     conversationId: string,
-    message: Omit<MessageRecord, 'id' | 'conversationId'>,
+    message: Omit<MessageRecord, 'id' | 'conversationId' | 'tenantId'>,
+  ): Promise<PersistedMessage>;
+
+  /**
+   * Update the delivery status of an outbound message by its provider id
+   * (sent/delivered/read/failed from Meta status webhooks).
+   * Returns false when the message is unknown (not ours / not persisted).
+   */
+  updateOutboundStatus(
+    tenantId: string,
+    providerMessageId: string,
+    status: 'sent' | 'delivered' | 'read' | 'failed',
+    failureReason?: string,
+  ): Promise<boolean>;
+
+  /** Resolve which tenant owns an outbound message by its provider id (status routing). */
+  resolveTenantByOutboundProviderId(providerMessageId: string): Promise<{ tenantId: string } | null>;
+
+  /** Record a message we (are about to) send. */
+  appendOutboundMessage(
+    tenantId: string,
+    conversationId: string,
+    input: OutboundMessageInput,
   ): Promise<MessageRecord>;
+
+  /** Whether a free-form reply is allowed (24h window since last inbound). */
+  getFreeFormWindow(conversationId: string): Promise<{
+    allowed: boolean;
+    lastInboundAt: Date | null;
+  }>;
 }

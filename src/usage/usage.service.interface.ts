@@ -3,7 +3,7 @@
  * Feeds future billing and per-tenant quotas — free tier today, metered later.
  */
 export interface UsageRecordInput {
-  kind: 'llm_completion' | 'llm_embedding' | 'conversation';
+  kind: 'llm_completion' | 'llm_embedding' | 'conversation' | 'message';
   tokensIn?: number;
   tokensOut?: number;
   model?: string;
@@ -13,10 +13,10 @@ export interface UsageRecordInput {
 }
 
 export interface UsageService {
-  /** TODO(usage): write one usage_logs row; called after every LLM/embedding call. */
+  /** Write one usage_logs row. Non-fatal: accounting never breaks the flow. */
   record(tenantId: string, input: UsageRecordInput): Promise<void>;
 
-  /** TODO(usage): aggregate for the current billing period. */
+  /** Aggregate for the current billing period. */
   monthlyTotal(tenantId: string): Promise<{
     tokensIn: number;
     tokensOut: number;

@@ -1,27 +1,52 @@
 import { Injectable } from '@nestjs/common';
-import { NotImplementedError } from '../common/not-implemented.error';
+import { logger } from '../common/logger';
 import { PrismaService } from '../common/prisma.service';
 import type { UsageRecordInput } from './usage.service.interface';
 import type { UsageService as UsageServiceInterface } from './usage.service.interface';
 
+/**
+ * Per-tenant metering. Records are fire-and-forget from the caller's
+ * perspective: accounting must never break the message flow, so failures
+ * are logged and swallowed here.
+ */
 @Injectable()
 export class UsageService implements UsageServiceInterface {
   constructor(private readonly prisma: PrismaService) {}
 
-  async record(_tenantId: string, _input: UsageRecordInput): Promise<void> {
-    // TODO(usage): insert usage_logs (tenant_id, kind, tokens_in, tokens_out,
-    // model, cost_estimate). Fire-and-forget semantics; must never break the
-    // pipeline — wrap failures in a logged catch at call sites.
-    void this.prisma;
-    throw new NotImplementedError('UsageService.record');
+  async record(tenantId: string, input: UsageRecordInput): Promise<void> {
+    try {
+      await this.prisma.usageLog.create({
+        data: {
+          tenantId,
+          kind: input.kind,
+          tokensIn: input.tokensIn ?? 0,
+          tokensOut: input.tokensOut ?? 0,
+          model: input.model,
+          costEstimate: input.costEstimate ?? 0,
+          conversationId: input.conversationId,
+        },
+      });
+    } catch (error) {
+      logger.error({ msg: 'usage recording failed (non-fatal)', reason: String((error as Error).message) });
+    }
   }
 
-  async monthlyTotal(_tenantId: string): Promise<{
+  async monthlyTotal(tenantId: string): Promise<{
     tokensIn: number;
     tokensOut: number;
     costEstimate: number;
   }> {
-    // TODO(usage): SUM over usage_logs WHERE tenant_id = $1 AND created_at >= date_trunc('month', now()).
-    throw new NotImplementedError('UsageService.monthlyTotal');
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+    const rows = await this.prisma.usageLog.aggregate({
+      where: { tenantId, createdAt: { gte: startOfMonth } },
+      _sum: { tokensIn: true, tokensOut: true, costEstimate: true },
+    });
+    return {
+      tokensIn: rows._sum.tokensIn ?? 0,
+      tokensOut: rows._sum.tokensOut ?? 0,
+      costEstimate: rows._sum.costEstimate?.toNumber() ?? 0,
+    };
   }
 }
