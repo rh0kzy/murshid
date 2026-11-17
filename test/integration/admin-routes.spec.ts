@@ -12,6 +12,10 @@ import { HealthController } from '../../src/health/health.controller';
 import { InboundQueueProducer, REDIS_CONNECTION } from '../../src/queue/inbound-queue.producer';
 import { ListingsController } from '../../src/listings/listings.controller';
 import { ListingsService } from '../../src/listings/listings.service';
+import { TenantsController } from '../../src/tenants/tenants.controller';
+import { TenantsService } from '../../src/tenants/tenants.service';
+import { UsageController } from '../../src/usage/usage.controller';
+import { UsageService } from '../../src/usage/usage.service';
 import { WebhooksController } from '../../src/webhooks/webhooks.controller';
 import { WhatsappSignatureService } from '../../src/webhooks/whatsapp-signature.service';
 import { LeadsController } from '../../src/leads/leads.controller';
@@ -49,6 +53,8 @@ describe('admin route authentication', () => {
         HandoffController,
         MetricsController,
         PrivacyController,
+        TenantsController,
+        UsageController,
       ],
       providers: [
         { provide: APP_GUARD, useClass: AdminApiKeyGuard },
@@ -65,11 +71,20 @@ describe('admin route authentication', () => {
           useValue: { verify: () => true, isConfigured: true },
         },
         { provide: ListingsService, useValue: { list: jest.fn().mockResolvedValue([]) } },
-        { provide: ConversationsService, useValue: { resume: jest.fn().mockResolvedValue(true) } },
+        {
+          provide: ConversationsService,
+          useValue: {
+            resume: jest.fn().mockResolvedValue(true),
+            list: jest.fn().mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 }),
+            getTranscript: jest.fn().mockResolvedValue({ conversation: { id: 'c-1' }, messages: [], handoffs: [], decisions: [] }),
+          },
+        },
         { provide: LeadsService, useValue: { list: jest.fn().mockResolvedValue([]), get: jest.fn().mockResolvedValue(null), setStatus: jest.fn().mockResolvedValue(true), addNote: jest.fn().mockResolvedValue({ id: 'n1' }) } },
-        { provide: HandoffService, useValue: { close: jest.fn().mockResolvedValue(true) } },
+        { provide: HandoffService, useValue: { close: jest.fn().mockResolvedValue(true), list: jest.fn().mockResolvedValue([]) } },
         { provide: MetricsService, useValue: { leadsSummary: jest.fn().mockResolvedValue({}), hotLeadsPerDay: jest.fn().mockResolvedValue([]), handoffRate: jest.fn().mockResolvedValue({}), avgTimeToFirstAlertMs: jest.fn().mockResolvedValue({}), alertDeliverySuccessRate: jest.fn().mockResolvedValue({}) } },
         { provide: PrivacyService, useValue: { deleteCustomerData: jest.fn().mockResolvedValue({ deleted: true, counts: {} }) } },
+        { provide: TenantsService, useValue: { listTenants: jest.fn().mockResolvedValue([]), getTenantDetail: jest.fn().mockResolvedValue({ id: 't-1', slug: 's', name: 'n', languages: ['en'], timezone: 'UTC', channels: [] }) } },
+        { provide: UsageService, useValue: { getDashboardStats: jest.fn().mockResolvedValue({ totals: {}, byStep: [], byModel: [], latency: [], daily: [] }) } },
       ],
     }).compile();
 
@@ -95,22 +110,28 @@ describe('admin route authentication', () => {
   });
 
   it.each([
+    ['get', '/tenants'],
+    ['get', '/tenants/t-1'],
     ['get', '/tenants/t-1/listings'],
     ['post', '/tenants/t-1/listings'],
     ['put', '/tenants/t-1/listings/l-1'],
     ['delete', '/tenants/t-1/listings/l-1'],
     ['post', '/tenants/t-1/listings/import'],
+    ['get', '/tenants/t-1/conversations'],
+    ['get', '/tenants/t-1/conversations/c-1'],
     ['post', '/tenants/t-1/conversations/c-1/resume'],
+    ['get', '/tenants/t-1/handoffs'],
+    ['post', '/tenants/t-1/handoffs/h-1/close'],
     ['get', '/tenants/t-1/leads'],
     ['get', '/tenants/t-1/leads/l-1'],
     ['patch', '/tenants/t-1/leads/l-1/status'],
     ['post', '/tenants/t-1/leads/l-1/notes'],
-    ['post', '/tenants/t-1/handoffs/h-1/close'],
     ['get', '/tenants/t-1/metrics/leads'],
     ['get', '/tenants/t-1/metrics/hot-leads-per-day'],
     ['get', '/tenants/t-1/metrics/handoff-rate'],
     ['get', '/tenants/t-1/metrics/time-to-first-alert'],
     ['get', '/tenants/t-1/metrics/delivery-success-rate'],
+    ['get', '/tenants/t-1/usage'],
     ['delete', '/tenants/t-1/customers/%2B971500000001/data'],
   ] as const)('rejects unauthenticated %s %s', async (method, path) => {
     await request(app.getHttpServer())[method](path).send({}).expect(401);
@@ -124,20 +145,38 @@ describe('admin route authentication', () => {
   });
 
   it('allows admin routes with the configured key', async () => {
+    await request(app.getHttpServer()).get('/tenants').set('x-admin-api-key', ADMIN_KEY).expect(200);
+    await request(app.getHttpServer()).get('/tenants/t-1').set('x-admin-api-key', ADMIN_KEY).expect(200);
     await request(app.getHttpServer())
       .get('/tenants/t-1/listings')
       .set('x-admin-api-key', ADMIN_KEY)
       .expect(200, []);
     await request(app.getHttpServer())
+      .get('/tenants/t-1/conversations')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/tenants/t-1/conversations/c-1')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
+    await request(app.getHttpServer())
       .post('/tenants/t-1/conversations/c-1/resume')
       .set('x-admin-api-key', ADMIN_KEY)
       .expect(200, { resumed: true });
+    await request(app.getHttpServer())
+      .get('/tenants/t-1/handoffs')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
     await request(app.getHttpServer())
       .get('/tenants/t-1/leads')
       .set('x-admin-api-key', ADMIN_KEY)
       .expect(200);
     await request(app.getHttpServer())
       .get('/tenants/t-1/metrics/leads')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/tenants/t-1/usage')
       .set('x-admin-api-key', ADMIN_KEY)
       .expect(200);
     await request(app.getHttpServer())

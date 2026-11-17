@@ -91,4 +91,66 @@ export class TenantsService implements TenantsServiceInterface {
       credentials: {},
     };
   }
+
+  async listTenants(): Promise<Array<{ id: string; slug: string; name: string; languages: string[]; timezone: string; createdAt: Date; updatedAt: Date }>> {
+    const rows = await this.prisma.tenant.findMany({
+      orderBy: { name: 'asc' },
+      select: { id: true, slug: true, name: true, languages: true, timezone: true, createdAt: true, updatedAt: true },
+    });
+    return rows.map((t) => ({
+      id: t.id,
+      slug: t.slug,
+      name: t.name,
+      languages: (t.languages as string[]) ?? [],
+      timezone: t.timezone,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    }));
+  }
+
+  async getTenantDetail(tenantId: string): Promise<{
+    id: string;
+    slug: string;
+    name: string;
+    languages: string[];
+    timezone: string;
+    tone: string | null;
+    openingHours: unknown;
+    escalation: unknown;
+    retrievalConfig: unknown;
+    replyConfig: unknown;
+    alertConfig: unknown;
+    retentionConfig: unknown;
+    createdAt: Date;
+    updatedAt: Date;
+    channels: Array<{ channel: string; status: string; externalAccountRef: string; displayName: string | null }>;
+  } | null> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      include: { channels: { select: { channel: true, status: true, externalAccountRef: true, displayName: true } } },
+    });
+    if (!tenant) return null;
+    return {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      languages: (tenant.languages as string[]) ?? [],
+      timezone: tenant.timezone,
+      tone: tenant.tone,
+      openingHours: tenant.openingHours,
+      escalation: tenant.escalation,
+      retrievalConfig: tenant.retrievalConfig,
+      replyConfig: tenant.replyConfig,
+      alertConfig: tenant.alertConfig,
+      retentionConfig: tenant.retentionConfig,
+      createdAt: tenant.createdAt,
+      updatedAt: tenant.updatedAt,
+      channels: tenant.channels.map((c) => ({
+        channel: c.channel,
+        status: c.status,
+        externalAccountRef: c.externalAccountRef,
+        displayName: c.displayName,
+      })),
+    };
+  }
 }

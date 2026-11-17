@@ -281,6 +281,225 @@ export class ConversationsService implements ConversationsServiceInterface {
     return updated.count > 0;
   }
 
+  async list(
+    tenantId: string,
+    opts: {
+      status?: string;
+      channel?: string;
+      language?: string;
+      from?: Date;
+      to?: Date;
+      q?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) {
+    const take = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const skip = Math.max(opts.offset ?? 0, 0);
+    const where: Record<string, unknown> = { tenantId };
+    if (opts.status) where['status'] = opts.status;
+    if (opts.channel) where['channel'] = opts.channel;
+    if (opts.language) where['language'] = opts.language;
+    if (opts.from || opts.to) {
+      where['updatedAt'] = {
+        ...(opts.from ? { gte: opts.from } : {}),
+        ...(opts.to ? { lte: opts.to } : {}),
+      };
+    }
+    if (opts.q) {
+      where['channelContactRef'] = { contains: opts.q, mode: 'insensitive' };
+    }
+    const [items, total] = await Promise.all([
+      this.prisma.conversation.findMany({
+        where: where as never,
+        orderBy: { updatedAt: 'desc' },
+        take,
+        skip,
+        select: {
+          id: true,
+          tenantId: true,
+          channel: true,
+          channelContactRef: true,
+          language: true,
+          status: true,
+          summary: true,
+          optOutAt: true,
+          unclearTurns: true,
+          lastInboundAt: true,
+          createdAt: true,
+          updatedAt: true,
+          _count: { select: { messages: true, handoffs: true } },
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { body: true, direction: true, type: true, createdAt: true, deliveryStatus: true, failureReason: true },
+          },
+          handoffs: {
+            where: { status: 'open' },
+            select: { id: true, reason: true, status: true, createdAt: true },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
+        },
+      }),
+      this.prisma.conversation.count({ where: where as never }),
+    ]);
+    return {
+      items: items.map((c) => ({
+        id: c.id,
+        tenantId: c.tenantId,
+        channel: c.channel,
+        channelContactRef: c.channelContactRef,
+        language: c.language,
+        status: c.status,
+        summary: c.summary,
+        optOutAt: c.optOutAt,
+        unclearTurns: c.unclearTurns,
+        lastInboundAt: c.lastInboundAt,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        messageCount: c._count.messages,
+        handoffCount: c._count.handoffs,
+        lastMessage: c.messages[0]
+          ? {
+              body: c.messages[0].body,
+              direction: c.messages[0].direction,
+              type: c.messages[0].type,
+              createdAt: c.messages[0].createdAt,
+              deliveryStatus: c.messages[0].deliveryStatus,
+              failureReason: c.messages[0].failureReason,
+            }
+          : null,
+        openHandoff: c.handoffs[0] ?? null,
+      })),
+      total,
+      limit: take,
+      offset: skip,
+    };
+  }
+
+  async getTranscript(tenantId: string, conversationId: string) {
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, tenantId },
+      select: {
+        id: true,
+        tenantId: true,
+        channel: true,
+        channelContactRef: true,
+        language: true,
+        status: true,
+        summary: true,
+        entities: true,
+        optOutAt: true,
+        unclearTurns: true,
+        lastInboundAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    if (!conversation) return null;
+
+    const [messages, handoffs, lead] = await Promise.all([
+      this.prisma.message.findMany({
+        where: { tenantId, conversationId },
+        orderBy: { createdAt: 'asc' },
+        take: 500,
+        select: {
+          id: true,
+          direction: true,
+          channel: true,
+          type: true,
+          language: true,
+          sentiment: true,
+          body: true,
+          deliveryStatus: true,
+          failureReason: true,
+          mediaId: true,
+          mediaMimeType: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.handoff.findMany({
+        where: { tenantId, conversationId },
+        orderBy: { createdAt: 'asc' },
+        take: 100,
+        select: {
+          id: true,
+          reason: true,
+          status: true,
+          context: true,
+          notifiedAt: true,
+          resolvedAt: true,
+          createdAt: true,
+          leadId: true,
+        },
+      }),
+      this.prisma.lead.findFirst({
+        where: { tenantId, conversationId },
+        select: { id: true, score: true, status: true, intent: true, area: true, bedrooms: true, budgetMax: true, timeline: true, language: true },
+      }),
+    ]);
+
+    const decisions = [
+      ...handoffs.map((h) => ({
+        kind: 'handoff' as const,
+        at: h.createdAt,
+        reason: h.reason,
+        status: h.status,
+        handoffId: h.id,
+        detail:
+          h.context && typeof h.context === 'object' && 'detail' in (h.context as Record<string, unknown>)
+            ? (h.context as Record<string, unknown>)['detail']
+            : undefined,
+        verifier:
+          h.reason === 'verifier_mismatch' &&
+          h.context &&
+          typeof h.context === 'object' &&
+          'detail' in (h.context as Record<string, unknown>)
+            ? { outcome: 'rejected', detail: (h.context as Record<string, unknown>)['detail'] }
+            : undefined,
+        storedIn: 'handoffs.context',
+        context: h.context,
+      })),
+      ...messages
+        .filter((m) => m.direction === 'outbound' && (m.deliveryStatus === 'blocked' || m.failureReason === 'customer_service_window_expired'))
+        .map((m) => ({
+          kind: 'blocked_window' as const,
+          at: m.createdAt,
+          reason: m.failureReason ?? 'customer_service_window_expired',
+          messageId: m.id,
+          deliveryStatus: m.deliveryStatus,
+          storedIn: 'messages.delivery_status/failure_reason',
+        })),
+    ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+
+    return {
+      conversation: {
+        ...conversation,
+        entities:
+          conversation.entities && typeof conversation.entities === 'object'
+            ? conversation.entities
+            : undefined,
+      },
+      lead,
+      messages: messages.map((m) => ({
+        id: m.id,
+        direction: m.direction,
+        channel: m.channel,
+        type: m.type,
+        language: m.language,
+        sentiment: m.sentiment,
+        body: m.body,
+        deliveryStatus: m.deliveryStatus,
+        failureReason: m.failureReason,
+        mediaMimeType: m.mediaMimeType,
+        createdAt: m.createdAt,
+      })),
+      handoffs,
+      decisions,
+    };
+  }
+
   private toConversation(row: Conversation): ConversationRecord {
     return {
       id: row.id,

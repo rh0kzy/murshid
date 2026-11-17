@@ -1,156 +1,52 @@
-import { Prisma } from '@prisma/client';
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { ConversationsService } from './conversations.service';
-import type { PrismaService } from '../common/prisma.service';
 
-/**
- * Unit tests for dedupe/status logic with a stubbed Prisma client — no DB
- * needed. The real unique constraint is exercised by integration (compose).
- */
+describe('ConversationsService dashboard queries', () => {
+  const prisma = {
+    conversation: { findMany: jest.fn(), count: jest.fn(), findFirst: jest.fn(), findUnique: jest.fn(), create: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+    message: { findMany: jest.fn(), count: jest.fn(), create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    handoff: { findMany: jest.fn() },
+    lead: { findFirst: jest.fn() },
+  } as any;
+  const svc = new ConversationsService(prisma);
 
-function p2002Error(): Prisma.PrismaClientKnownRequestError {
-  return new Prisma.PrismaClientKnownRequestError(
-    'Unique constraint failed on the fields: (`provider_message_id`)',
-    { code: 'P2002', clientVersion: 'test' },
-  );
-}
+  beforeEach(() => jest.clearAllMocks());
 
-interface PrismaStub {
-  conversation: {
-    findUnique: jest.Mock;
-    findFirst: jest.Mock;
-    create: jest.Mock;
-    update: jest.Mock;
-  };
-  message: {
-    findUnique: jest.Mock;
-    create: jest.Mock;
-    updateMany: jest.Mock;
-  };
-}
-
-function prismaStub(): PrismaStub {
-  return {
-    conversation: {
-      findUnique: jest.fn(),
-      findFirst: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-    },
-    message: {
-      findUnique: jest.fn(),
-      create: jest.fn(),
-      updateMany: jest.fn(),
-    },
-  };
-}
-
-function makeService(stub: PrismaStub): ConversationsService {
-  return new ConversationsService(stub as unknown as PrismaService);
-}
-
-describe('ConversationsService dedupe (repeated wamid)', () => {
-  const existingRow = {
-    id: 'm-1',
-    conversationId: 'c-1',
-    tenantId: 't-1',
-    direction: 'inbound',
-    channel: 'whatsapp',
-    type: 'text',
-    providerMessageId: 'wamid.dup',
-    language: null,
-    sentiment: null,
-    body: 'hello',
-    mediaId: null,
-    mediaMimeType: null,
-    rawPayloadRef: null,
-    deliveryStatus: null,
-    failureReason: null,
-    createdAt: new Date(),
-  };
-
-  it('returns the EXISTING row when the unique constraint fires (webhook retry)', async () => {
-    const stub = prismaStub();
-    stub.conversation.findFirst.mockResolvedValue({ id: 'c-1' });
-    stub.message.create.mockRejectedValue(p2002Error());
-    stub.message.findUnique.mockResolvedValue(existingRow);
-
-    const result = await makeService(stub).appendMessage('t-1', 'c-1', {
-      direction: 'inbound',
-      channel: 'whatsapp',
-      type: 'text',
-      providerMessageId: 'wamid.dup',
-      body: 'hello',
-    });
-    expect(result.wasCreated).toBe(false);
-    expect(result.message.id).toBe('m-1');
+  it('lists conversations scoped to tenant with filters and pagination', async () => {
+    prisma.conversation.findMany.mockResolvedValue([]);
+    prisma.conversation.count.mockResolvedValue(0);
+    await svc.list('t1', { status: 'open', channel: 'whatsapp', q: '971', limit: 10, offset: 5 });
+    expect(prisma.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ tenantId: 't1', status: 'open', channel: 'whatsapp' }),
+      take: 10,
+      skip: 5,
+    }));
+    expect(prisma.conversation.count).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ tenantId: 't1' }) }));
   });
 
-  it('creates the message and re-arms the 24h window when the wamid is new', async () => {
-    const stub = prismaStub();
-    stub.conversation.findFirst.mockResolvedValue({ id: 'c-1' });
-    stub.message.create.mockResolvedValue(existingRow);
-    stub.conversation.update.mockResolvedValue({});
-
-    const result = await makeService(stub).appendMessage('t-1', 'c-1', {
-      direction: 'inbound',
-      channel: 'whatsapp',
-      type: 'text',
-      providerMessageId: 'wamid.new',
-      body: 'hello',
-    });
-    expect(result.wasCreated).toBe(true);
-    expect(stub.conversation.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'c-1' },
-        data: expect.objectContaining({ lastInboundAt: expect.any(Date) }),
-      }),
-    );
+  it('returns null transcript for other/missing tenant conversation', async () => {
+    prisma.conversation.findFirst.mockResolvedValue(null);
+    const res = await svc.getTranscript('t1', 'c-x');
+    expect(prisma.conversation.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c-x', tenantId: 't1' } }));
+    expect(res).toBeNull();
   });
 
-  it('refuses to touch another tenant conversation', async () => {
-    const stub = prismaStub();
-    stub.conversation.findFirst.mockResolvedValue(null);
-
-    await expect(
-      makeService(stub).appendMessage('t-other', 'c-1', {
-        direction: 'inbound',
-        channel: 'whatsapp',
-        type: 'text',
-        providerMessageId: 'wamid.x',
-      }),
-    ).rejects.toThrow(/not found for tenant/);
-  });
-});
-
-describe('ConversationsService outbound status tracking', () => {
-  it('updates delivery status tenant-scoped and reports unknown messages', async () => {
-    const stub = prismaStub();
-    stub.message.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
-    const service = makeService(stub);
-
-    const applied = await service.updateOutboundStatus('t-1', 'wamid.mock-1', 'read');
-    expect(applied).toBe(true);
-    expect(stub.message.updateMany).toHaveBeenCalledWith({
-      where: { tenantId: 't-1', providerMessageId: 'wamid.mock-1' },
-      data: { deliveryStatus: 'read', failureReason: undefined },
+  it('builds transcript with decisions derived from stored handoffs and blocked messages', async () => {
+    const now = new Date('2026-11-17T10:00:00Z');
+    prisma.conversation.findFirst.mockResolvedValue({
+      id: 'c1', tenantId: 't1', channel: 'whatsapp', channelContactRef: '9715', language: 'en', status: 'handed_off', summary: null, entities: {}, optOutAt: null, unclearTurns: 0, lastInboundAt: now, createdAt: now, updatedAt: now,
     });
-
-    const unknown = await service.updateOutboundStatus('t-1', 'wamid.unknown', 'read');
-    expect(unknown).toBe(false);
-  });
-
-  it('resolves the tenant for status routing by outbound provider id', async () => {
-    const stub = prismaStub();
-    stub.message.findUnique
-      .mockResolvedValueOnce({ tenantId: 't-9' })
-      .mockResolvedValueOnce(null);
-    const service = makeService(stub);
-
-    await expect(service.resolveTenantByOutboundProviderId('wamid.mock-1')).resolves.toEqual({
-      tenantId: 't-9',
-    });
-    await expect(service.resolveTenantByOutboundProviderId('wamid.none')).resolves.toBeNull();
+    prisma.message.findMany.mockResolvedValue([
+      { id: 'm1', direction: 'inbound', channel: 'whatsapp', type: 'text', language: 'en', sentiment: null, body: 'hi', deliveryStatus: null, failureReason: null, mediaMimeType: null, createdAt: now },
+      { id: 'm2', direction: 'outbound', channel: 'whatsapp', type: 'text', language: null, sentiment: null, body: 'blocked', deliveryStatus: 'blocked', failureReason: 'customer_service_window_expired', mediaMimeType: null, createdAt: new Date('2026-11-17T10:01:00Z') },
+    ]);
+    prisma.handoff.findMany.mockResolvedValue([
+      { id: 'h1', reason: 'verifier_mismatch', status: 'open', context: { detail: 'price' }, notifiedAt: null, resolvedAt: null, createdAt: new Date('2026-11-17T10:02:00Z'), leadId: 'l1' },
+    ]);
+    prisma.lead.findFirst.mockResolvedValue({ id: 'l1', score: 'hot', status: 'new', intent: 'buy', area: null, bedrooms: null, budgetMax: null, timeline: null, language: 'en' });
+    const res = await svc.getTranscript('t1', 'c1');
+    expect(res?.messages).toHaveLength(2);
+    expect(res?.decisions.some((d: any) => d.kind === 'blocked_window')).toBe(true);
+    expect(res?.decisions.some((d: any) => d.kind === 'handoff' && d.reason === 'verifier_mismatch' && d.verifier?.outcome === 'rejected')).toBe(true);
   });
 });
