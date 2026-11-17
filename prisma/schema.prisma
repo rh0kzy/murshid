@@ -80,6 +80,8 @@ model Tenant {
   openingHours   Json     @map("opening_hours")
   // Escalation rules: { lowConfidenceThreshold, hotLeadAlert, offHoursAlert }
   escalation     Json     @map("escalation")
+  // Retrieval confidence thresholds: { high, low, gap } (optional override).
+  retrievalConfig Json?   @map("retrieval_config")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -89,6 +91,8 @@ model Tenant {
   leads          Lead[]
   handoffs       Handoff[]
   usageLogs      UsageLog[]
+  faqChunks      FaqChunk[]
+  areaAliases    AreaAlias[]
 
   @@map("tenants")
 }
@@ -133,6 +137,11 @@ model Listing {
   photoUrl            String?       @map("photo_url")
   portalUrl           String?       @map("portal_url")
   description         String
+  // Optional bilingual descriptions — included in the embedding text.
+  descriptionAr       String?       @map("description_ar")
+  descriptionEn       String?       @map("description_en")
+  // sha256 of the embedding text; re-embedding skipped while it matches.
+  contentHash         String?       @map("content_hash")
   // embedding vector(1024) added by migration 2 (pgvector); see module header.
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
@@ -293,4 +302,39 @@ model UsageLog {
   @@index([tenantId, createdAt])
   @@index([tenantId])
   @@map("usage_logs")
+}
+
+/// Agency FAQ / policy chunk, embedded for retrieval.
+model FaqChunk {
+  id          String   @id @default(uuid())
+  tenantId    String   @map("tenant_id")
+  language    String
+  title       String
+  content     String
+  contentHash String?  @map("content_hash")
+  status      String   @default("active")
+  // embedding vector(1024) managed by raw SQL (see migration 5).
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("faq_chunks")
+}
+
+/// Community name aliases (Arabic / English / common spellings) per tenant.
+model AreaAlias {
+  id            String   @id @default(uuid())
+  tenantId      String   @map("tenant_id")
+  canonicalName String   @map("canonical_name")
+  alias         String
+  language      String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, alias])
+  @@index([tenantId])
+  @@map("area_aliases")
 }
