@@ -29,7 +29,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
-    "seed": "prisma db seed"
+    "seed": "prisma db seed",
+    "scenarios:reply": "ts-node scripts/run-reply-scenarios.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.9",
@@ -45,15 +46,18 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",
+    "@nestjs/testing": "^11.2.10",
     "@types/express": "^5.0.5",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.10.1",
+    "@types/supertest": "^7.2.1",
     "dotenv": "^18.0.10",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "jest": "^30.2.0",
     "prettier": "^3.6.2",
     "prisma": "^6.19.0",
+    "supertest": "^7.3.2",
     "ts-jest": "^29.4.5",
     "ts-node": "^10.9.2",
     "tsc-watch": "^7.2.0",

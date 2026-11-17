@@ -3,7 +3,7 @@
 WhatsApp AI assistant for real estate agents — built by **Massar Agency** as a multi-tenant SaaS.
 Murshid answers property inquiries on WhatsApp (Instagram and Facebook later) in **Arabic, English and French**, qualifies buyers, and alerts the human agent when a lead is hot or when the bot is not confident.
 
-**Status:** foundation + real WhatsApp Cloud API integration (secure inbound webhook, tenant resolution, persistence, status tracking, outbound sending). Replies are a **TEMPORARY fixed-text acknowledgement** per detected language — the LLM reply engine is the next milestone.
+**Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection). The engine runs on Mistral behind the `LlmProvider` interface; deterministic tests cover every gate, and a real-provider transcript script exists for evidence.
 
 ---
 
@@ -40,13 +40,15 @@ One codebase serves many agencies (**tenants**). Each agency is configured with 
                        │  │ + pgvector   │    message insert (UNIQUE provider_message_id) │
                        │  └──────────────┘    last_inbound_at (24h window anchor)        │
                        │                                                                 │
-                       │   pipeline (ordered): dedupe → language → transcription →       │
-                       │   sentiment → retrieval → confidence → reply|handoff            │
+                       │   per-message pipeline: dedupe                                  │
+                       │   then a debounced "reply-turn" job:                            │
+                       │   state-guard → reply-engine (understand → retrieve →           │
+                       │   generate → verify) → reply-or-handoff                         │
                        │                                        │                        │
                        │  ┌──────────────┐                      ▼                        │
-                       │  │ Graph API    │◄── TEMPORARY ack reply (24h window checked,   │
-                       │  │ (or local    │    outbound row recorded, usage counted)      │
-                       │  │ mock: :4000) │                                               │
+                       │  │ Graph API    │◄── reply or one holding message               │
+                       │  │ (or local    │    (24h window checked, outbound row           │
+                       │  │ mock: :4000) │    recorded, usage + latency logged)           │
                        │  └──────────────┘                                               │
                        └─────────────────────────────────────────────────────────────────┘
    status webhooks (sent/delivered/read/failed) → update messages.delivery_status
@@ -64,14 +66,15 @@ src/
   webhooks/                # GET verify (plain-text challenge) + POST receive (signature → enqueue)
   channels/                # ChannelConnector interface, WhatsApp connector, Graph client, error mapping
   tenants/                 # tenant resolution + encrypted channel credentials
-  pipeline/                # ordered steps: dedupe, language, transcription, sentiment,
-                           #   retrieval, confidence, reply-or-handoff
-  knowledge/               # listings KB: embeddings + tenant-scoped vector search (TODO)
-  llm/                     # LlmProvider interface + MistralProvider stub + factory
-  conversations/           # threads, messages, dedupe, 24h window, status tracking
-  leads/                   # qualification fields, cold/warm/hot (TODO)
-  handoff/                 # agent alerts (TODO)
-  usage/                   # per-tenant counters (conversation/message; tokens zero for now)
+  pipeline/                # dedupe + state-guard + reply-engine + reply-or-handoff
+  reply/                   # understanding schema, prompts/, verifier, engine, config
+  knowledge/               # listings KB: embeddings + tenant-scoped vector search
+  llm/                     # LlmProvider interface + real Mistral provider + factory
+  conversations/           # threads, messages, memory, opt-out, resume, 24h window
+  leads/                   # qualification fields persisted from understanding
+  handoff/                 # handoff records with reason + summary + lead fields
+  common/auth/             # global admin API-key guard + @Public()
+  usage/                   # per-tenant tokens, cost estimate, step, latency
   health/                  # /healthz (liveness), /healthz/ready (DB + Redis)
 scripts/
   set-channel-credentials.ts  # CLI: store AES-256-GCM-encrypted credentials for a tenant
@@ -80,7 +83,7 @@ scripts/
 test/fixtures/               # realistic Meta webhook payloads (text/audio/image/interactive/location/unsupported/status)
 prisma/
   schema.prisma            # multi-tenant schema
-  migrations/              # 1: tables, 2: pgvector, 3: WhatsApp tracking columns, 4: enum types
+  migrations/              # tables, pgvector, WhatsApp tracking, enums, reply engine
   seed.ts                  # demo agency + 6 fake listings
 ```
 
@@ -91,11 +94,11 @@ prisma/
 | `tenants` | agency config | languages, tone, opening hours, escalation rules (JSON) |
 | `tenant_channels` | connected channels | unique `(channel, external_account_ref)` → tenant resolution; `credentials` = AES-256-GCM blob |
 | `listings` | knowledge base source | full spec; `embedding vector(1024)` via raw SQL + HNSW index |
-| `conversations` | one thread per (tenant, channel, contact) | `last_inbound_at` = 24h window anchor |
-| `messages` | inbound/outbound | `UNIQUE(provider_message_id)` = wamid dedupe; `type` (text/audio/image/interactive/location/unsupported), `media_id`, `media_mime_type`, `delivery_status`, `failure_reason` |
-| `leads` | qualification | cold/warm/hot (TODO) |
-| `handoffs` | agent alerts | reason + status (TODO) |
-| `usage_logs` | metering | tokens in/out, model, cost estimate; `message`/`conversation` counters now |
+| `conversations` | one thread per (tenant, channel, contact) | `last_inbound_at` = 24h window anchor; `summary` + `entities` = memory; `opt_out_at`; `unclear_turns`; status includes `handed_off` |
+| `messages` | inbound/outbound | `UNIQUE(provider_message_id)` = wamid dedupe; `type`, media fields, `delivery_status`, `failure_reason`; `reply_turn_at`/`reply_turn_id` = debounce claiming |
+| `leads` | qualification | purpose, budget, bedrooms, area, property type, sentiment |
+| `handoffs` | human ownership | reason (low confidence, complaint, legal, negotiation, verifier mismatch…), summary, lead fields |
+| `usage_logs` | metering | tokens in/out, model, cost estimate, `step` (understanding/generation), `latency_ms` |
 
 ### WhatsApp Cloud API design
 
@@ -109,7 +112,7 @@ prisma/
 - **Outbound**: Graph API (plain `fetch`, no SDK), `WHATSAPP_API_VERSION` from env, exponential backoff on 5xx/network (capped), `Retry-After` respected on 429, auth errors terminal. Meta error codes map to typed internal errors: `131047` → 24h-window expired, `131026` → recipient not allowlisted (test numbers), `401` → token error.
 - **24-hour window**: `conversations.last_inbound_at` re-arms on every inbound message. Replies outside the window are blocked and recorded with reason `customer_service_window_expired` instead of being sent.
 - **Credentials at rest**: AES-256-GCM (`ENCRYPTION_KEY`, exactly 32 bytes, validated at startup). Plaintext tokens exist only inside the code path that uses them and are never logged.
-- **Reply step is TEMPORARY**: fixed-text acknowledgement (Arabic when the text is majority Arabic-script, else English), clearly marked for replacement by the real reply engine.
+- **Outbound replies** are produced by the reply engine below; the pipeline persists the decision and sends either the grounded reply or one holding message. No reply is sent outside the 24-hour window or while a conversation is handed off.
 
 ### Knowledge base & retrieval (v1)
 
@@ -151,9 +154,65 @@ Thresholds come from `tenants.retrieval_config` JSON (`{ high, low, gapMin }`) w
 MISTRAL_API_KEY=... pnpm ts-node scripts/evaluate-retrieval.ts
 ```
 
+### Reply engine
+
+The reply engine is deliberately **two model calls per turn, maximum**: one structured *understanding* call and one *generation* call. Retrieval uses embeddings (already tenant-accounted) and the verifier is deterministic — no third LLM call.
+
+**Pipeline per turn**
+
+```
+dedupe → state-guard → reply-engine → reply-or-handoff
+```
+
+1. **Dedupe** absorbs provider retries (wamid unique).
+2. **State guard** loads the tenant reply config + conversation memory and applies every "do not reply" rule before any model call: own business numbers, permanent opt-out (`stop`, `unsubscribe`, `ايقاف`, `الغاء`), handed-off threads, the hourly reply cap, and media-only turns.
+3. **Reply engine** understands, retrieves, decides, generates and verifies.
+4. **Reply-or-handoff** persists the decision, creates the handoff record, sends one holding message when configured, and enforces the 24-hour window.
+
+**Understanding.** One JSON-mode call returns language/script (`ar`, `en`, `fr`, `mixed`, `arabizi`), intent, sentiment, entities (purpose, budget, bedrooms, area, property type), wants-human, complaint/negotiation/legal flags and an unclear flag. Entities are normalized with the same Arabic/price/bedroom utilities as retrieval, then model values override deterministic gaps. Invalid JSON or provider failure falls back to the deterministic heuristic (`analyzeText`) instead of failing the message.
+
+**Retrieval gate.** Extracted entities become structured filters, then the existing hybrid retrieval + confidence signal runs. The engine gates on `minConfidence` (default `medium`). Retrieval unavailable, low confidence or an empty signal hands off with `low_confidence` rather than letting the model improvise.
+
+**Grounded generation.** WhatsApp-style plain text only: no markdown, no long lists, customer's language/register and the tenant's tone. The prompt carries delimited, nonce-tagged customer text (prompt-injection defence) and only the retrieved listings/FAQs. Prices, sizes, bedroom counts and references must come from retrieved data; anything else must be deferred to the human agent.
+
+**Verifier (deterministic).** After generation, every price, size, bedroom count and listing reference in the draft must appear in the retrieved data (digits inside references like `HZN-1001` are not treated as prices). A mismatch discards the draft, logs the violation class only, and hands off (`verifier_mismatch`). If the model sets `grounded:false`, the draft is discarded the same way.
+
+**Handoff rules** (all configurable per tenant in `tenants.reply_config`, defaults on): low confidence, retrieval unavailable, negative sentiment, complaint, human request, negotiation, legal/mortgage/visa, repeated unclear turns (`maxUnclearTurns=2`), verifier mismatch, media policy, and the hourly cap. A handoff creates a `handoffs` row with reason + summary + lead fields, sets `conversations.status = 'handed_off'`, and sends exactly one localized holding message (`holdingMessageEnabled`). No bot replies while handed off; an admin resumes via `POST /tenants/:tenantId/conversations/:conversationId/resume`.
+
+**Memory.** The last `historyMessages` (default 10) messages, a bounded rolling summary and persisted entities go into the prompts, so the customer does not repeat budget/area/bedrooms. Memory is updated only after a successful turn.
+
+**Debounce.** Every inbound message schedules a `reply-turn` job. The worker re-checks the newest inbound age and re-schedules while inside `debounceMs` (default 3 s), then atomically claims pending inbound rows under a Postgres advisory lock (`pg_try_advisory_xact_lock(hashtext(conversationId))`). Rapid messages become one turn; a follow-up turn is scheduled only if new messages arrived while replying.
+
+**Abuse / loop protection.** `maxRepliesPerHour` (default 8) caps bot replies per conversation; the business's own numbers are ignored; opt-out is permanent and recorded on the conversation.
+
+**Voice / images.** Media-only turns never reach the model. The tenant chooses `ask_to_type` (localized ask-to-type message) or `handoff` (`media_unsupported`).
+
+**Prompts** live in versioned TypeScript files under `src/reply/prompts/` (understanding, generation, prompt utils/delimiters) — never inline at call sites. Each prompt file carries its version marker, and the README documents the design rather than duplicating prompt text.
+
+**Latency and cost.** The transcript script reports p50/p95/max per reply and the engine records `latency_ms` per step in `usage_logs` (understanding/generation) plus estimated cost from `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK`. Target is under a few seconds in production. **Measured honestly:** this environment has no `MISTRAL_API_KEY`, so a real provider latency run was **not** performed. Run `pnpm scenarios:reply` with a key to produce the p50/p95 numbers; the script exits non-zero and says the real run was not done when the key is absent.
+
+**Tests and scenarios.** `pnpm test` covers gates, verifier wrong-price/reference, handoffs, debounce/claiming, opt-out, loop cap, injection and the admin guard, plus a 33-scenario suite across Arabic, English, mixed, Arabizi and French. The deterministic scenarios use a fake provider; they do not claim to measure model quality. The real transcript script runs the same scenarios through the real provider, real DB retrieval and real verifier:
+
+```bash
+pnpm scenarios:reply            # all 33
+pnpm scenarios:reply -- 10      # first 10
+pnpm scenarios:reply -- arabic  # one group
+```
+
+### Admin API authentication
+
+Every route except the WhatsApp webhook (`GET/POST /webhooks/whatsapp`) and health checks (`/healthz`, `/healthz/ready`) is behind a global `AdminApiKeyGuard`:
+
+- send `x-admin-api-key: <key>` or `Authorization: Bearer <key>`;
+- comparison is constant-time (SHA-256 digests + `crypto.timingSafeEqual`), so length and prefixes leak nothing;
+- the guard **fails closed** when `ADMIN_API_KEY` is unset (development stays locked until configured);
+- startup rejects production without `ADMIN_API_KEY` (minimum 32 characters).
+
+> **Tunnel exposure.** A cloudflared/ngrok URL exposes the whole app, not just the webhook. The webhook is public by design (it verifies Meta's HMAC signature); keep `ADMIN_API_KEY` set and treat the tunnel URL as a secret. Never expose the admin API without the key. Rotate the key if the URL leaks, and take the tunnel down when testing is finished (`Ctrl-C` on cloudflared).
+
 ### Listing management API
 
-Tenant-scoped under `/tenants/:tenantId/listings` (the path param is the tenancy seam until auth lands):
+Tenant-scoped under `/tenants/:tenantId/listings` and protected by admin API-key auth (the path param isolates tenants; the key gates every admin route):
 
 | Endpoint | Notes |
 |---|---|
@@ -186,7 +245,8 @@ curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,
 
 | Command | What it does |
 |---|---|
-| `pnpm build` / `pnpm lint` / `pnpm test` | type-check + compile / ESLint / 82 unit tests |
+| `pnpm build` / `pnpm lint` / `pnpm test` | type-check + compile / ESLint / 272 unit + integration tests |
+| `pnpm scenarios:reply` | real-Mistral transcript over 33 scenarios (requires `MISTRAL_API_KEY`) |
 | `pnpm prisma migrate deploy` / `pnpm prisma db seed` | migrations / idempotent demo seed |
 | `pnpm ts-node scripts/set-channel-credentials.ts ...` | store encrypted WhatsApp credentials |
 | `node scripts/mock-graph-api.mjs` | local Graph API mock on :4000 |
@@ -202,7 +262,9 @@ curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,
 | `DATABASE_URL` | **yes** | PostgreSQL connection string |
 | `REDIS_URL` | **yes** | Redis connection string |
 | `ENCRYPTION_KEY` | **yes** | AES-256 key, exactly 32 bytes: `openssl rand -hex 32` |
-| `LLM_PROVIDER` / `MISTRAL_API_KEY` / `MISTRAL_MODEL` / `EMBEDDING_MODEL` | key required in production | LLM call sites are stubs |
+| `LLM_PROVIDER` / `MISTRAL_API_KEY` / `MISTRAL_MODEL` / `EMBEDDING_MODEL` | key required in production | real chat + embedding calls; default `mistral-small-latest` |
+| `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK` | no | cost estimation only (USD per 1M tokens), never affects behavior |
+| `ADMIN_API_KEY` | required in production (min 32 chars) | global admin auth; unset = admin routes locked (fail closed) |
 | `WHATSAPP_VERIFY_TOKEN` | yes for webhook setup | your chosen hub token (Meta dashboard) |
 | `WHATSAPP_APP_SECRET` | required in production | Meta App Settings → Basic → App secret |
 | `WHATSAPP_API_VERSION` | no (default `v23.0`) | Graph API version, never hardcoded elsewhere |
@@ -262,7 +324,7 @@ Finally, *Webhook fields*: subscribe to the **messages** field.
 ### 5. Test with your phone
 
 1. Send a WhatsApp message (text, or a voice note) to the test number.
-2. Within the 24h window the bot answers with the TEMPORARY acknowledgement (Arabic for mostly-Arabic messages, English otherwise).
+2. Within the 24h window the bot answers with a grounded reply in the customer's language, or one holding message + handoff when it is not confident.
 3. Check the flow: `docker compose logs -f app`, or query the DB:
 
 ```bash
@@ -283,4 +345,4 @@ node scripts/replay-webhook.mjs --fixture test/fixtures/whatsapp-text.json
 
 ## What is deliberately NOT implemented yet
 
-Media download + voice transcription, real language detection (currently a script-ratio heuristic), sentiment, **reply generation (LLM)**, confidence scoring of DRAFT replies (retrieval confidence signal exists and feeds the pipeline), lead scoring, agent notifications, raw payload offloading. Each lives behind a typed interface with `TODO(<area>)` markers. The reply step remains explicitly **TEMPORARY**.
+Media download + voice transcription (media-only turns ask the customer to type or hand off), agent notifications (handoff records exist, outbound alerting does not), lead **scoring** (fields are persisted, cold/warm/hot is not computed), dashboard/UI, raw payload offloading, Instagram/Facebook connectors. Each lives behind a typed interface with `TODO(<area>)` markers.
