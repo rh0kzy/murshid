@@ -12,6 +12,8 @@ import type { InboundEvent, StatusEvent } from '../channels/channel-connector.in
 import { TenantsService } from '../tenants/tenants.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import { UsageService } from '../usage/usage.service';
+import { PrismaService } from '../common/prisma.service';
+import { resolveAlertConfig } from '../alerts/alert.config';
 import type { WebhookEnvelopeJob } from './webhook-envelope.job';
 import { INBOUND_QUEUE, REDIS_CONNECTION } from './inbound-queue.producer';
 import { DEFAULT_REPLY_CONFIG } from '../reply/reply.config';
@@ -42,6 +44,7 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly conversations: ConversationsService,
     private readonly usage: UsageService,
     private readonly turns: ReplyTurnProducer,
+    private readonly prisma: PrismaService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -148,6 +151,12 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
     return correlation.run(
       { requestId: correlation.get()?.requestId ?? 'msg', tenantId: tenant.id },
       async () => {
+        // Optional agent WhatsApp command (tenant flag, default off): "resume"/"استئناف"
+        // from the configured agent number resumes the most recent handed-off conversation.
+        if (await this.tryAgentResumeCommand(tenant.id, event)) {
+          return;
+        }
+
         const { conversation, createdConversation } = await this.conversations.findOrCreateByContact(
           tenant.id,
           channel,
@@ -212,6 +221,36 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
         );
       },
     );
+  }
+
+  private async tryAgentResumeCommand(tenantId: string, event: InboundEvent): Promise<boolean> {
+    try {
+      const tenantRow = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+      if (!tenantRow) return false;
+      const alertCfg = resolveAlertConfig(tenantRow.alertConfig ?? tenantRow.escalation, tenantRow.timezone);
+      if (!alertCfg.agentWhatsAppCommandsEnabled) return false;
+      const agentNumber = alertCfg.agent.whatsappNumber?.replace(/[^\d+]/g, '');
+      const sender = event.senderRef.replace(/[^\d+]/g, '');
+      if (!agentNumber || !sender || agentNumber !== sender) return false;
+      const text = (event.text ?? '').trim().toLowerCase();
+      if (text !== 'resume' && text !== 'استئناف') return false;
+
+      const handoff = await this.prisma.handoff.findFirst({
+        where: { tenantId, status: { in: ['open', 'acknowledged'] } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!handoff) {
+        logger.info({ msg: 'agent resume command ignored: no open handoff', tenantId });
+        return true;
+      }
+      await this.conversations.resume(tenantId, handoff.conversationId);
+      await this.prisma.handoff.update({ where: { id: handoff.id }, data: { status: 'resolved', resolvedAt: new Date() } }).catch(() => undefined);
+      logger.info({ msg: 'agent resume command applied', tenantId, conversationId: handoff.conversationId, handoffId: handoff.id });
+      return true;
+    } catch (error) {
+      logger.warn({ msg: 'agent resume command handling failed (non-fatal)', reason: String((error as Error).message).slice(0, 160) });
+      return false;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

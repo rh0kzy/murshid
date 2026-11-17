@@ -14,6 +14,14 @@ import { ListingsController } from '../../src/listings/listings.controller';
 import { ListingsService } from '../../src/listings/listings.service';
 import { WebhooksController } from '../../src/webhooks/webhooks.controller';
 import { WhatsappSignatureService } from '../../src/webhooks/whatsapp-signature.service';
+import { LeadsController } from '../../src/leads/leads.controller';
+import { LeadsService } from '../../src/leads/leads.service';
+import { HandoffController } from '../../src/handoff/handoff.controller';
+import { HandoffService } from '../../src/handoff/handoff.service';
+import { MetricsController } from '../../src/metrics/metrics.controller';
+import { MetricsService } from '../../src/metrics/metrics.service';
+import { PrivacyController } from '../../src/privacy/privacy.controller';
+import { PrivacyService } from '../../src/privacy/privacy.service';
 
 const ADMIN_KEY = 'k'.repeat(40);
 
@@ -37,6 +45,10 @@ describe('admin route authentication', () => {
         WebhooksController,
         ListingsController,
         ConversationsController,
+        LeadsController,
+        HandoffController,
+        MetricsController,
+        PrivacyController,
       ],
       providers: [
         { provide: APP_GUARD, useClass: AdminApiKeyGuard },
@@ -54,6 +66,10 @@ describe('admin route authentication', () => {
         },
         { provide: ListingsService, useValue: { list: jest.fn().mockResolvedValue([]) } },
         { provide: ConversationsService, useValue: { resume: jest.fn().mockResolvedValue(true) } },
+        { provide: LeadsService, useValue: { list: jest.fn().mockResolvedValue([]), get: jest.fn().mockResolvedValue(null), setStatus: jest.fn().mockResolvedValue(true), addNote: jest.fn().mockResolvedValue({ id: 'n1' }) } },
+        { provide: HandoffService, useValue: { close: jest.fn().mockResolvedValue(true) } },
+        { provide: MetricsService, useValue: { leadsSummary: jest.fn().mockResolvedValue({}), hotLeadsPerDay: jest.fn().mockResolvedValue([]), handoffRate: jest.fn().mockResolvedValue({}), avgTimeToFirstAlertMs: jest.fn().mockResolvedValue({}), alertDeliverySuccessRate: jest.fn().mockResolvedValue({}) } },
+        { provide: PrivacyService, useValue: { deleteCustomerData: jest.fn().mockResolvedValue({ deleted: true, counts: {} }) } },
       ],
     }).compile();
 
@@ -85,6 +101,17 @@ describe('admin route authentication', () => {
     ['delete', '/tenants/t-1/listings/l-1'],
     ['post', '/tenants/t-1/listings/import'],
     ['post', '/tenants/t-1/conversations/c-1/resume'],
+    ['get', '/tenants/t-1/leads'],
+    ['get', '/tenants/t-1/leads/l-1'],
+    ['patch', '/tenants/t-1/leads/l-1/status'],
+    ['post', '/tenants/t-1/leads/l-1/notes'],
+    ['post', '/tenants/t-1/handoffs/h-1/close'],
+    ['get', '/tenants/t-1/metrics/leads'],
+    ['get', '/tenants/t-1/metrics/hot-leads-per-day'],
+    ['get', '/tenants/t-1/metrics/handoff-rate'],
+    ['get', '/tenants/t-1/metrics/time-to-first-alert'],
+    ['get', '/tenants/t-1/metrics/delivery-success-rate'],
+    ['delete', '/tenants/t-1/customers/%2B971500000001/data'],
   ] as const)('rejects unauthenticated %s %s', async (method, path) => {
     await request(app.getHttpServer())[method](path).send({}).expect(401);
   });
@@ -105,5 +132,17 @@ describe('admin route authentication', () => {
       .post('/tenants/t-1/conversations/c-1/resume')
       .set('x-admin-api-key', ADMIN_KEY)
       .expect(200, { resumed: true });
+    await request(app.getHttpServer())
+      .get('/tenants/t-1/leads')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
+    await request(app.getHttpServer())
+      .get('/tenants/t-1/metrics/leads')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/tenants/t-1/handoffs/h-1/close')
+      .set('x-admin-api-key', ADMIN_KEY)
+      .expect(201);
   });
 });

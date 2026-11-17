@@ -4,14 +4,6 @@ import { PrismaService } from '../common/prisma.service';
 import type { HandoffService as HandoffServiceInterface } from './handoff.service.interface';
 import type { HandoffReasonValue, HandoffRecord, RaiseHandoffInput } from './handoff.types';
 
-/**
- * Persists human escalations and flips the conversation to handed_off.
- * Alert delivery (agent WhatsApp/push/email) is deliberately out of scope:
- * the record is durable and ready for the notification worker.
- *
- * One open handoff per conversation: a retried pipeline reuses the existing
- * record instead of spamming the agent queue.
- */
 @Injectable()
 export class HandoffService implements HandoffServiceInterface {
   constructor(private readonly prisma: PrismaService) {}
@@ -47,6 +39,23 @@ export class HandoffService implements HandoffServiceInterface {
     });
     return toRecord(row);
   }
+
+  async close(tenantId: string, handoffId: string): Promise<boolean> {
+    const res = await this.prisma.handoff.updateMany({
+      where: { id: handoffId, tenantId },
+      data: { status: 'resolved', resolvedAt: new Date() },
+    });
+    return res.count > 0;
+  }
+
+  async list(tenantId: string, status?: 'open' | 'acknowledged' | 'resolved'): Promise<HandoffRecord[]> {
+    const rows = await this.prisma.handoff.findMany({
+      where: { tenantId, ...(status ? { status } : {}) },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+    return rows.map(toRecord);
+  }
 }
 
 function toRecord(row: Handoff): HandoffRecord {
@@ -63,5 +72,6 @@ function toRecord(row: Handoff): HandoffRecord {
         : undefined,
     notifiedAt: row.notifiedAt?.toISOString(),
     resolvedAt: row.resolvedAt?.toISOString(),
+    createdAt: row.createdAt?.toISOString(),
   };
 }

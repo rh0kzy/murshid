@@ -14,11 +14,6 @@ export type HandoffReasonValue =
   | 'loop_limit'
   | 'other';
 
-/**
- * Human-in-the-loop escalation. Raised when the bot is not confident or
- * the lead is hot; delivered by notification (later: WhatsApp message to
- * the agent, push, email).
- */
 export interface HandoffRecord {
   id: string;
   tenantId: string;
@@ -26,10 +21,10 @@ export interface HandoffRecord {
   leadId?: string;
   reason: HandoffReasonValue;
   status: 'open' | 'acknowledged' | 'resolved';
-  /** Why the bot decided to escalate (LLM summary, confidence, sentiment...). */
   context?: Record<string, unknown>;
   notifiedAt?: string;
   resolvedAt?: string;
+  createdAt?: string;
 }
 
 export interface RaiseHandoffInput {
