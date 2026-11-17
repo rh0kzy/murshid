@@ -91,14 +91,16 @@ prisma/
 
 | Table | Purpose | Notable |
 |---|---|---|
-| `tenants` | agency config | languages, tone, opening hours, escalation rules (JSON) |
+| `tenants` | agency config | languages, tone, opening hours, escalation/reply/alert/retention config (JSON) |
 | `tenant_channels` | connected channels | unique `(channel, external_account_ref)` → tenant resolution; `credentials` = AES-256-GCM blob |
 | `listings` | knowledge base source | full spec; `embedding vector(1024)` via raw SQL + HNSW index |
 | `conversations` | one thread per (tenant, channel, contact) | `last_inbound_at` = 24h window anchor; `summary` + `entities` = memory; `opt_out_at`; `unclear_turns`; status includes `handed_off` |
 | `messages` | inbound/outbound | `UNIQUE(provider_message_id)` = wamid dedupe; `type`, media fields, `delivery_status`, `failure_reason`; `reply_turn_at`/`reply_turn_id` = debounce claiming |
-| `leads` | qualification | purpose, budget, bedrooms, area, property type, sentiment |
-| `handoffs` | human ownership | reason (low confidence, complaint, legal, negotiation, verifier mismatch…), summary, lead fields |
-| `usage_logs` | metering | tokens in/out, model, cost estimate, `step` (understanding/generation), `latency_ms` |
+| `leads` | qualification + CRM | one per (tenant, phone), merged fields, deterministic `score` (hot/warm/cold) + `score_reasons`, pipeline `status` (new/contacted/viewing_booked/won/lost/spam), notes |
+| `handoffs` | human ownership | reason, context/summary/lead fields, status; any handoff triggers agent alert |
+| `notifications` | agent alerts | channel, trigger, dedupe_key, status (queued/sent/failed/skipped), attempts, errors, timestamps, payload |
+| `lead_notes` | agent notes | tenant-scoped notes per lead |
+| `usage_logs` | metering | tokens in/out, model, cost estimate, `step`, `latency_ms` |
 
 ### WhatsApp Cloud API design
 
@@ -245,8 +247,9 @@ curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,
 
 | Command | What it does |
 |---|---|
-| `pnpm build` / `pnpm lint` / `pnpm test` | type-check + compile / ESLint / 272 unit + integration tests |
+| `pnpm build` / `pnpm lint` / `pnpm test` | type-check + compile / ESLint / all unit + integration tests |
 | `pnpm scenarios:reply` | real-Mistral transcript over 33 scenarios (requires `MISTRAL_API_KEY`) |
+| `pnpm ts-node scripts/replay-hot-lead-alert.ts` | local replay: simulate hot lead, print rendered alert text + notification record (DB) |
 | `pnpm prisma migrate deploy` / `pnpm prisma db seed` | migrations / idempotent demo seed |
 | `pnpm ts-node scripts/set-channel-credentials.ts ...` | store encrypted WhatsApp credentials |
 | `node scripts/mock-graph-api.mjs` | local Graph API mock on :4000 |
@@ -343,6 +346,114 @@ node scripts/mock-graph-api.mjs
 node scripts/replay-webhook.mjs --fixture test/fixtures/whatsapp-text.json
 ```
 
+### Lead qualification & scoring (rule-based, explainable)
+
+- **One lead per (tenant, customer phone)**. Upserted after each turn from conversation entities and contact: `intent/purpose`, `budgetMin/Max`, `currency`, canonical `area`, `bedrooms`, `propertyType`, `timeline`, `buyerType` (`end_user|investor`), `name`, `language`, `sourceChannel`, `listingOfInterest`, `conversationId`. **Merge rule:** known values are never overwritten with empty/null; new non-empty values fill gaps. Conversation association updates to the latest turn.
+- **Qualification score** `score = hot|warm|cold` is computed **deterministically** (no LLM calls) from merged state + behavior signals and stored with **`scoreReasons[]`** (explainable) and `previousScore`.
+  - **Signals/weights (defaults, tenant-configurable in `alertConfig.scoring`):** intent (+1), budget given (+2), area (+1), bedrooms (+1), property type (+1), timeline given (+1), short timeline e.g. now/this week/هذا الأسبوع (+2), viewing request (+3), repeated engagement ≥3 inbound turns (+1), asked for a human (+3), buyer profile/name/type (+1).
+  - **Thresholds (defaults):** `warm >= 4`, `hot >= 8`, `repeatedEngagementTurns = 3`. All weights/thresholds overridable per tenant.
+- **Pipeline status** (agent-managed, separate from score): `new | contacted | viewing_booked | won | lost | spam` (default `new`, never auto-downgraded by scoring).
+- Implementation: `src/leads/lead-scoring.ts` (pure), `src/leads/leads.service.ts` (merge + persist).
+
+### Real-time alerts to the human agent
+
+**Triggers**
+- `lead_hot`: lead becomes **hot for the first time** or after a **meaningful upgrade** (cold→warm/hot, warm→hot).
+- `handoff`: **any** handoff raised (low confidence, complaint, human request, legal/negotiation, verifier mismatch, loop limit, media unsupported, etc.).
+- `viewing_request`: explicit viewing intent.
+
+**Dedupe & quiet hours**
+- Dedupe key `(tenant, lead, trigger/reason family)`; no repeated alert within configurable cooldown (`alertConfig.cooldownMinutes`, default 60).
+- Quiet hours per tenant timezone (`alertConfig.quietHours`: days/start/end/enabled). Alerts are queued (deferred) during quiet hours, but **hot leads and explicit human requests bypass** quiet hours when `bypassQuietHoursForUrgent` is true.
+
+**Delivery abstraction & fallback** (`notifications` module)
+- Channels: `whatsapp` (to agent number), `email` (SMTP, any provider), `log` (dev). Per-tenant `channelPreferences` and fallback order; skipped channels (e.g. no contact, closed window without template) fall through to the next; `log` is the final safety fallback.
+- **WhatsApp agent alert logic:** if the agent’s number is inside the 24-hour customer-service window (tracked as a conversation/contact), send **free-form** text. If outside the window, send the **configured approved template** (`alertConfig.whatsappTemplate.name/language`) with parameters. If outside the window and **no template configured**, the WhatsApp channel is **skipped with reason recorded** and delivery falls back to the next channel. Template name/language/params are never hardcoded.
+- **Reliability:** every alert is persisted in `notifications` with `status` (`queued|sent|failed|skipped`), `attempts`, `lastError/skipReason`, payload and timestamps. Delivery runs via BullMQ queue `notifications` with retries/backoff. Delivery failures are isolated and **never affect the customer-facing reply flow**.
+
+**Alert content (scannable, PII-aware)**
+- Who (name or **masked** number), what they want (purpose, area, bedrooms, budget), timeline, why hot/reason, last customer message gist, and a `wa.me` deep link to open the customer chat. Phone numbers are masked in logs.
+
+**Agent actions (admin API, guarded)**
+- `GET /tenants/:tenantId/leads?status=&score=&date/from=&to=&language=` — list leads.
+- `GET /tenants/:tenantId/leads/:leadId` — lead with notes and conversation timeline.
+- `PATCH /tenants/:tenantId/leads/:leadId/status` body `{ "status": "new|contacted|viewing_booked|won|lost|spam" }`.
+- `POST /tenants/:tenantId/leads/:leadId/notes` body `{ "body": "..." }`.
+- `POST /tenants/:tenantId/conversations/:conversationId/resume` — resume bot for a handed-off conversation (existing).
+- `POST /tenants/:tenantId/handoffs/:handoffId/close` — close/resolve a handoff.
+
+**Optional agent WhatsApp command (tenant flag, default off)**: if `alertConfig.agentWhatsAppCommandsEnabled` is true and the agent’s configured WhatsApp number sends `resume` or `استئناف`, the most recent open handoff/conversation is resumed. Disabled by default.
+
+### WhatsApp template setup guide (agent alerts)
+
+Business-initiated WhatsApp messages to the agent outside the 24-hour window **require an approved template**. Create and get approval in **Meta WhatsApp Manager → Message templates**.
+
+- **Suggested name:** `murshid_lead_alert` (set in `alertConfig.whatsappTemplate.name`)
+- **Category:** Utility (recommended) / Marketing as applicable to your use case
+- **Language:** e.g. `en_US` (must match `alertConfig.whatsappTemplate.language`)
+- **Header:** none (or text) — keep simple
+- **Body (exact text to submit for approval):**
+
+```
+Murshid lead alert
+Customer: {{1}}
+Request: {{2}}
+Budget: {{3}} | Area: {{4}}
+Timeline: {{5}}
+Why: {{6}}
+Reply in WhatsApp to follow up with the customer.
+```
+
+- **Parameters (ordered, body):**
+  1. `{{1}}` — who: customer name or masked number
+  2. `{{2}}` — what: intent/purpose, bedrooms/type, area summary
+  3. `{{3}}` — budget (amount + currency) or `—`
+  4. `{{4}}` — area or `—`
+  5. `{{5}}` — timeline or `—`
+  6. `{{6}}` — short reason/summary (why hot or handoff reason)
+
+- **Footer:** optional `Murshid by Massar Agency`
+- **Buttons:** optional URL button to your admin dashboard (not required). A `wa.me` deep link to the customer chat is included in free-form alerts; template parameters are plain text.
+
+After approval, configure per tenant: `alertConfig.whatsappTemplate = { "name": "murshid_lead_alert", "language": "en_US" }`. If not configured and the agent window is closed, the system records `outside_window_no_template` and falls back to email/log.
+
+### Privacy, retention & deletion
+
+- **Retention (per-tenant, `retentionConfig`):** `messageDays` (redacts message bodies older than N days), `leadDays` (deletes leads older than N days). A scheduled cleanup job runs daily (BullMQ repeatable).
+- **Delete customer data:** `DELETE /tenants/:tenantId/customers/:phone/data` — deletes tenant-scoped conversations, messages, leads, notes, handoffs and notifications for that customer phone. Phones masked in logs.
+- **PII:** phone numbers/names treated as personal data; logs mask phone numbers and never include secrets/tokens.
+
+### Metrics (guarded read endpoints)
+
+- `GET /tenants/:tenantId/metrics/leads` — leads by `status` and by `score`
+- `GET /tenants/:tenantId/metrics/hot-leads-per-day?days=30`
+- `GET /tenants/:tenantId/metrics/handoff-rate`
+- `GET /tenants/:tenantId/metrics/time-to-first-alert`
+- `GET /tenants/:tenantId/metrics/delivery-success-rate`
+
+## Manual delivery test steps (WhatsApp & email)
+
+**I did not run live WhatsApp or email delivery in this environment.** To verify end-to-end:
+
+**Prerequisites (env vars)**
+- Core: `DATABASE_URL`, `REDIS_URL`, `ENCRYPTION_KEY`, `ADMIN_API_KEY`
+- WhatsApp: `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_API_VERSION` (default `v23.0`), `GRAPH_API_BASE_URL` (default Meta Graph)
+- Email (SMTP, any free provider e.g. Mailtrap/Resend SMTP/Gmail app password): `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`
+- Per-tenant config (`tenants.alert_config`): `agent.whatsappNumber`, `agent.email`, `channelPreferences`, `whatsappTemplate` (name/language) once approved.
+
+**Steps**
+1. Start stack and migrate: `docker compose --profile dev up --build -d` (or local DB/Redis + `pnpm prisma migrate deploy`).
+2. Seed tenant and store WhatsApp credentials: `pnpm prisma db seed && pnpm ts-node scripts/set-channel-credentials.ts --tenant <slug> --phone-number-id <id> --access-token <token>`.
+3. Configure tenant `alert_config` (SQL or admin tooling) with agent contacts, `channelPreferences` `["whatsapp","email","log"]`, and approved `whatsappTemplate` for out-of-window tests.
+4. **Email test:** trigger a handoff or hot lead (send a qualifying conversation via webhook replay: `node scripts/replay-webhook.mjs --fixture test/fixtures/whatsapp-text.json` after adjusting fixture/tenant mapping) and confirm an email arrives and a `notifications` row becomes `sent` for channel `email` (or fallback): `SELECT id,channel,trigger,status,attempts,skip_reason,last_error FROM notifications ORDER BY created_at DESC;`
+5. **WhatsApp in-window test:** have the agent send any message to the business number first (opens 24h window), then trigger an alert; expect a free-form WhatsApp alert and `notifications.status='sent'`, channel `whatsapp`.
+6. **WhatsApp out-of-window/template test:** ensure agent window is closed (>24h since agent inbound), ensure `whatsappTemplate` is configured/approved, trigger an alert; expect template delivery. Remove template config and repeat to confirm `skipped` reason `outside_window_no_template` and fallback to next channel.
+7. **Local (no Meta/email) replay:** `pnpm ts-node scripts/replay-hot-lead-alert.ts` prints rendered alert text and a queued log-channel notification record.
+
 ## What is deliberately NOT implemented yet
 
-Media download + voice transcription (media-only turns ask the customer to type or hand off), agent notifications (handoff records exist, outbound alerting does not), lead **scoring** (fields are persisted, cold/warm/hot is not computed), dashboard/UI, raw payload offloading, Instagram/Facebook connectors. Each lives behind a typed interface with `TODO(<area>)` markers.
+- **Media download + voice transcription** (media-only turns ask the customer to type or hand off per policy).
+- **Real Graph template send variations beyond basic body params** (template component structure may need adjustment per approved template).
+- **Agent WhatsApp command context**: resume/استئناف resumes the most recent open handoff (no per-alert reply threading).
+- Dashboard/UI, raw payload offloading, Instagram/Facebook connectors.
+
