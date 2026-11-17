@@ -24,6 +24,8 @@ const EnvSchema = z.object({
   MISTRAL_API_KEY: z.string().min(1).optional(),
   MISTRAL_MODEL: z.string().default('mistral-small-latest'),
   EMBEDDING_MODEL: z.string().default('mistral-embed'),
+  // Overridable for local mocks/tests.
+  MISTRAL_API_BASE_URL: z.string().url().default('https://api.mistral.ai'),
 
   // Meta-style webhook verification. Required for the WhatsApp GET handshake.
   WHATSAPP_VERIFY_TOKEN: z.string().min(1).optional(),

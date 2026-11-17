@@ -22,12 +22,39 @@ export interface LlmCompletionResult {
   model: string;
 }
 
+export interface LlmEmbeddingRequest {
+  texts: string[];
+  model?: string;
+}
+
+export interface LlmEmbeddingResult {
+  /** Embeddings in the same order as the input texts. */
+  embeddings: number[][];
+  tokensIn: number;
+  model: string;
+}
+
+/** Raised when a provider is selected but its credentials are missing. */
+export class MissingApiKeyError extends Error {
+  constructor(provider: string) {
+    super(`Missing API key for LLM provider "${provider}"`);
+    this.name = 'MissingApiKeyError';
+  }
+}
+
 export interface LlmProvider {
   readonly name: string;
 
   /** Chat completion (reply generation, qualification extraction, confidence scoring). */
   complete(request: LlmCompletionRequest): Promise<LlmCompletionResult>;
 
-  /** Embeddings for the listings knowledge base (vector search). */
+  /**
+   * Batch embeddings for the knowledge base (vector search). Implementations
+   * MUST retry transient failures with backoff and respect rate limits; the
+   * returned tokensIn feeds usage_logs at the call site.
+   */
+  embedBatch(request: LlmEmbeddingRequest): Promise<LlmEmbeddingResult>;
+
+  /** Single-text convenience wrapper. */
   embed(text: string, model?: string): Promise<number[]>;
 }
