@@ -111,7 +111,61 @@ prisma/
 - **Credentials at rest**: AES-256-GCM (`ENCRYPTION_KEY`, exactly 32 bytes, validated at startup). Plaintext tokens exist only inside the code path that uses them and are never logged.
 - **Reply step is TEMPORARY**: fixed-text acknowledgement (Arabic when the text is majority Arabic-script, else English), clearly marked for replacement by the real reply engine.
 
-### Key decisions
+### Knowledge base & retrieval (v1)
+
+**Embedding text (the retrieval contract).** Each listing is embedded as a deterministic field list, built from structured data + bilingual descriptions + area aliases:
+
+```
+listing | reference: HZN-1001 | type: apartment | purpose: sale | price: 3200000.00 AED |
+area: Dubai Marina (also: دبي مارينا, المارينا) | bedrooms: 2 | size: 1650 sqft | status: active |
+viewing: Daily 10:00–19:00 | payment plan: ... | title: ... | description: ... |
+description_en: ... | description_ar: ...
+```
+
+Structured fields come first (they answer most buyer questions), the canonical area name wins with all tenant aliases appended once (Arabic alias queries meet the same text), and the exact format is versioned (`EMBEDDING_TEXT_VERSION`) and hashed (`sha256`, stored as `content_hash`) — the model call is **skipped while the hash is unchanged**. FAQ chunks embed as `faq | title: ... | content: ...`.
+
+**Embeddings.** Real `mistral-embed` (1024 dims, matching the `vector(1024)` columns) through the `LlmProvider` abstraction: batched (32/request), retried with exponential backoff, `Retry-After` respected, token usage persisted in `usage_logs` per tenant. Re-embedding runs **in the BullMQ `embeddings` queue, never in the request path** (listing CRUD/import only enqueues).
+
+**Hybrid retrieval.** `KnowledgeService.retrieve({ tenantId, query, filters?, topK? })`:
+1. structured filters (purpose, price range, bedrooms, canonicalized area, property type, status=active) applied in SQL first,
+2. then vector similarity `1 - (embedding <=> $query)` over the HNSW index, top-k,
+3. listings and FAQ chunks searched separately, returned as typed hits with scores.
+
+**Area aliases.** Per-tenant `area_aliases` map community names across languages/spellings (`دبي مارينا`, `المارينا` → `Dubai Marina`; `جي في سي`/`JVC` → `Jumeirah Village Circle`). Used both for filtering and in the embedding text. Seeded for the demo agency.
+
+**Confidence signal.** Pure function of the top similarity score and the gap between #1 and #2:
+
+| Condition | Confidence |
+|---|---|
+| top ≥ `high` | `high` |
+| top ≥ `low` AND gap ≥ `gapMin` | `medium` |
+| otherwise (weak or tied) | `low` |
+
+Thresholds come from `tenants.retrieval_config` JSON (`{ high, low, gapMin }`) with defaults in `knowledge/retrieval.constants.ts` (currently `0.72 / 0.52 / 0.04`) — no inline magic numbers. The evaluation script measures the real score distribution and is the place to tune these.
+
+**Failure policy.** Embedding or search failures never crash the pipeline: `retrieve` returns `{ unavailable: true }` and the pipeline's retrieval step flags the context (`retrievalUnavailable`) so the reply step can hand off to a human. Without an API key, embedding is deferred: the queue job retries, content hashes stay unchanged, so nothing re-embeds once a key appears.
+
+**Evaluation.** `scripts/evaluate-retrieval.ts` runs 37 bilingual queries (Arabic, English, mixed, Arabizi, price/area/bedroom based, FAQ questions, and out-of-scope probes) against the seed data with REAL `mistral-embed` vectors, reporting top-1/top-3 hit rates, similarity distributions for hits vs misses, out-of-scope flagging, and a recommended threshold. It refuses to run and fakes nothing without `MISTRAL_API_KEY`:
+
+```bash
+MISTRAL_API_KEY=... pnpm ts-node scripts/evaluate-retrieval.ts
+```
+
+### Listing management API
+
+Tenant-scoped under `/tenants/:tenantId/listings` (the path param is the tenancy seam until auth lands):
+
+| Endpoint | Notes |
+|---|---|
+| `POST` | create (zod-validated) |
+| `PUT /:listingId` | update (forces re-embedding of changed content) |
+| `DELETE /:listingId` | delete |
+| `GET` | list (`?limit&offset`) |
+| `POST /import` | bulk: `application/json` (`{items:[...]}` or bare array) or `text/csv` (header row) |
+
+Imports are **idempotent by (tenant, reference)**: created/updated rows are reported (`{created, updated, skipped, failed:[{reference,row,reason}]}`), identical content is skipped, per-row failures carry reasons and never abort the batch, and every created/updated row gets an embedding job queued.
+
+
 
 - **Raw SQL migrations for anything Prisma can't model** (vector columns, enum type fixes) — committed, applied with `migrate deploy`, never `migrate dev` (it would diff-drop the `embedding` column).
 - **Envelope job** (channel + raw payload) rather than one job per event: parsing happens once in the worker; per-message failures are isolated by the pipeline runner; BullMQ retries re-run idempotently thanks to dedupe.
@@ -153,6 +207,8 @@ curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,
 | `WHATSAPP_APP_SECRET` | required in production | Meta App Settings → Basic → App secret |
 | `WHATSAPP_API_VERSION` | no (default `v23.0`) | Graph API version, never hardcoded elsewhere |
 | `GRAPH_API_BASE_URL` | no (default `graph.facebook.com`) | override to `http://localhost:4000` for the mock |
+| `MISTRAL_API_BASE_URL` | no (default `api.mistral.ai`) | override for local mocks of the embeddings API |
+| `MISTRAL_API_KEY` | required for embeddings/eval | free tier; see evaluation command below |
 
 ## Webhook setup guide (Meta + local testing)
 
@@ -227,4 +283,4 @@ node scripts/replay-webhook.mjs --fixture test/fixtures/whatsapp-text.json
 
 ## What is deliberately NOT implemented yet
 
-Media download + voice transcription, real language detection (currently a script-ratio heuristic), sentiment, RAG retrieval, reply generation (LLM), confidence scoring, lead scoring, agent notifications, raw payload offloading. Each lives behind a typed interface with `TODO(<area>)` markers. The reply step is explicitly marked **TEMPORARY** in `pipeline/steps/reply-or-handoff.step.ts`.
+Media download + voice transcription, real language detection (currently a script-ratio heuristic), sentiment, **reply generation (LLM)**, confidence scoring of DRAFT replies (retrieval confidence signal exists and feeds the pipeline), lead scoring, agent notifications, raw payload offloading. Each lives behind a typed interface with `TODO(<area>)` markers. The reply step remains explicitly **TEMPORARY**.
