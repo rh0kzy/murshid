@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type {
   ChannelConnector,
-  InboundEvent,
+  ChannelInboundResult,
   OutboundMessage,
+  OutboundSendResult,
   WebhookVerificationResult,
 } from './channel-connector.interface';
 import { NotImplementedError } from '../common/not-implemented.error';
@@ -19,13 +20,22 @@ export class FacebookConnector implements ChannelConnector {
     return { ok: false };
   }
 
-  parseInbound(_payload: unknown): InboundEvent[] {
+  parseInbound(_payload: unknown): ChannelInboundResult {
     // TODO(channels/facebook): map messaging payloads to InboundEvent[].
     throw new NotImplementedError('FacebookConnector.parseInbound');
   }
 
-  async send(_message: OutboundMessage): Promise<void> {
+  async send(_message: OutboundMessage): Promise<OutboundSendResult> {
     // TODO(channels/facebook): Send API call with tenant credentials.
     throw new NotImplementedError('FacebookConnector.send');
+  }
+
+  async markAsRead(_params: {
+    tenantId: string;
+    accountRef: string;
+    providerMessageId: string;
+  }): Promise<void> {
+    // TODO(channels/facebook).
+    throw new NotImplementedError('FacebookConnector.markAsRead');
   }
 }

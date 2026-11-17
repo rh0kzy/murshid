@@ -2,13 +2,18 @@ import { ChannelRegistry } from './channel.registry';
 import { FacebookConnector } from './facebook.connector';
 import { InstagramConnector } from './instagram.connector';
 import { WhatsAppConnector } from './whatsapp.connector';
+import { WhatsAppGraphClient } from './whatsapp-graph.client';
 import type { Env } from '../config/env.schema';
 
 describe('ChannelRegistry', () => {
   function makeRegistry(): ChannelRegistry {
     const env = { WHATSAPP_VERIFY_TOKEN: 'secret-1' } as Env;
+    const graph = new WhatsAppGraphClient(env);
+    const fakeCredentials = {
+      getWhatsAppCredentials: async () => ({ accessToken: 'test-token' }),
+    } as never;
     return new ChannelRegistry(
-      new WhatsAppConnector(env),
+      new WhatsAppConnector(env, graph, fakeCredentials),
       new InstagramConnector(),
       new FacebookConnector(),
     );
