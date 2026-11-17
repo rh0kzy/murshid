@@ -12,9 +12,14 @@ export default tseslint.config(
     files: ['**/*.ts'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
-      '@typescript-eslint/consistent-type-imports': 'error',
-      'no-console': ['error', { allow: [] }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+      // NOTE: not enforced — decorator-based DI needs constructor param
+      // classes as runtime values, so type-only imports break Nest injection.
+      // '@typescript-eslint/consistent-type-imports': 'error',
+      'no-console': 'error',
     },
   },
 );
