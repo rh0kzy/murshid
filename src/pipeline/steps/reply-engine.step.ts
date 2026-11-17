@@ -4,6 +4,7 @@ import { ConversationsService } from '../../conversations/conversations.service'
 import type { ConversationMessage } from '../../conversations/conversations.types';
 import { LeadsService } from '../../leads/leads.service';
 import type { LeadUpsertInput } from '../../leads/leads.types';
+import { NotificationService } from '../../notifications/notification.service';
 import { ReplyEngineService } from '../../reply/reply-engine.service';
 import type {
   ConversationEntities,
@@ -12,14 +13,6 @@ import type {
 } from '../../reply/reply.types';
 import type { PipelineContext, PipelineStep } from '../pipeline-step.interface';
 
-/**
- * Step 3 — reply engine. Rebuilds conversation memory from the database,
- * calls the engine (one understanding call + one grounded generation call),
- * then persists the rolling summary, merged entities and unclear-turn count.
- *
- * Lead fields are upserted here so a handoff (next step) can reference a real
- * lead row with the qualification collected so far.
- */
 @Injectable()
 export class ReplyEngineStep implements PipelineStep {
   readonly name = 'reply-engine';
@@ -28,6 +21,7 @@ export class ReplyEngineStep implements PipelineStep {
     private readonly engine: ReplyEngineService,
     private readonly conversations: ConversationsService,
     private readonly leads: LeadsService,
+    private readonly notifications: NotificationService,
   ) {}
 
   async execute(context: PipelineContext): Promise<void> {
@@ -82,7 +76,8 @@ export class ReplyEngineStep implements PipelineStep {
         : 0,
     });
 
-    context.leadId = await this.upsertLead(context, outcome.entities);
+    context.leadId = await this.upsertLead(context, outcome);
+    await this.scheduleLeadAlerts(context, outcome);
 
     logger.info({
       msg: 'reply engine decision',
@@ -122,35 +117,101 @@ export class ReplyEngineStep implements PipelineStep {
 
   private async upsertLead(
     context: PipelineContext,
-    entities: ConversationEntities,
+    outcome: NonNullable<PipelineContext['replyOutcome']>,
   ): Promise<string | undefined> {
     const conversation = context.conversation;
-    if (!conversation) return undefined;
+    const tenant = context.tenant;
+    if (!conversation || !tenant) return undefined;
+    const entities = outcome.entities as ConversationEntities;
+    const viewingRequest = outcome.understanding.intent === 'viewing_request';
     const input: LeadUpsertInput = {
       conversationId: context.conversationId,
       channelContactRef: conversation.channelContactRef,
-      ...(entities.purpose === 'buy' || entities.purpose === 'rent'
-        ? { intent: entities.purpose }
-        : {}),
+      phone: conversation.channelContactRef,
+      ...(entities.purpose === 'buy' || entities.purpose === 'rent' ? { intent: entities.purpose } : {}),
       ...(typeof entities.budgetMin === 'number' ? { budgetMin: entities.budgetMin } : {}),
       ...(typeof entities.budgetMax === 'number' ? { budgetMax: entities.budgetMax } : {}),
       ...(typeof entities.currency === 'string' ? { currency: entities.currency } : {}),
       ...(typeof entities.area === 'string' ? { area: entities.area } : {}),
       ...(typeof entities.bedrooms === 'number' ? { bedrooms: entities.bedrooms } : {}),
-      ...(typeof entities.propertyType === 'string'
-        ? { propertyType: entities.propertyType }
-        : {}),
+      ...(typeof entities.propertyType === 'string' ? { propertyType: entities.propertyType } : {}),
+      ...(typeof (entities as Record<string, unknown>)['timeline'] === 'string' ? { timeline: (entities as Record<string, unknown>)['timeline'] as string } : {}),
+      language: outcome.understanding.language,
+      sourceChannel: conversation.channel as LeadUpsertInput['sourceChannel'],
+      signals: {
+        viewingRequest,
+        explicitViewingIntent: viewingRequest,
+        askedForHuman: outcome.understanding.wantsHuman,
+      },
+      scoringConfig: (tenant.alertConfig as Record<string, unknown> | null)?.['scoring'] ?? (tenant.escalation as Record<string, unknown> | null)?.['scoring'],
     };
     try {
-      const lead = await this.leads.upsert(context.tenantId, input);
-      return lead.id;
+      const result = await this.leads.upsert(context.tenantId, input);
+      context.leadScoring = {
+        previousScore: result.previousScore,
+        becameHot: result.becameHot,
+        meaningfulUpgrade: result.meaningfulUpgrade,
+        score: result.lead.score,
+        reasons: result.lead.scoreReasons,
+      };
+      context.lead = result.lead;
+      return result.lead.id;
     } catch (error) {
-      // Lead enrichment must never block a customer reply.
       logger.warn({
         msg: 'lead upsert failed (non-fatal)',
         reason: String((error as Error).message).slice(0, 160),
       });
       return undefined;
+    }
+  }
+
+  private async scheduleLeadAlerts(
+    context: PipelineContext,
+    outcome: NonNullable<PipelineContext['replyOutcome']>,
+  ): Promise<void> {
+    try {
+      const lead = context.lead ?? null;
+      const scoring = context.leadScoring;
+      const gist = (context.messages ?? [])
+        .map((m) => m.body)
+        .filter(Boolean)
+        .join(' ')
+        .slice(0, 140);
+      const base = {
+        tenantId: context.tenantId,
+        conversationId: context.conversationId,
+        lead,
+        lastMessageGist: gist,
+        customerPhone: context.conversation?.channelContactRef,
+        explicitHumanRequest: outcome.understanding.wantsHuman,
+      };
+
+      if (scoring?.becameHot) {
+        await this.notifications.scheduleForContext({
+          ...base,
+          trigger: 'lead_hot',
+          why: `Score hot: ${(scoring.reasons || []).join(', ')}`,
+          urgent: true,
+        });
+      } else if (scoring?.meaningfulUpgrade) {
+        await this.notifications.scheduleForContext({
+          ...base,
+          trigger: 'lead_upgraded',
+          why: `Score upgraded ${scoring.previousScore ?? 'cold'}→${scoring.score}: ${(scoring.reasons || []).join(', ')}`,
+          urgent: scoring.score === 'hot',
+        });
+      }
+
+      if (outcome.understanding.intent === 'viewing_request') {
+        await this.notifications.scheduleForContext({
+          ...base,
+          trigger: 'viewing_request',
+          why: 'Customer requested a viewing',
+          urgent: true,
+        });
+      }
+    } catch (error) {
+      logger.warn({ msg: 'lead alert scheduling failed (non-fatal)', reason: String((error as Error).message).slice(0, 160) });
     }
   }
 }

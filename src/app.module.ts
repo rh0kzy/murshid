@@ -17,6 +17,9 @@ import { HandoffModule } from './handoff/handoff.module';
 import { UsageModule } from './usage/usage.module';
 import { HealthModule } from './health/health.module';
 import { ListingsModule } from './listings/listings.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { PrivacyModule } from './privacy/privacy.module';
+import { MetricsModule } from './metrics/metrics.module';
 import { CorrelationMiddleware } from './common/correlation.middleware';
 
 @Module({
@@ -36,6 +39,9 @@ import { CorrelationMiddleware } from './common/correlation.middleware';
     UsageModule,
     HealthModule,
     ListingsModule,
+    NotificationsModule,
+    PrivacyModule,
+    MetricsModule,
   ],
   providers: [
     // Fail-closed admin authentication for every route that is not @Public().

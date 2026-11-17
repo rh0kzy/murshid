@@ -48,6 +48,16 @@ export interface MarkAsReadParams {
   messageId: string;
 }
 
+export interface SendTemplateParams {
+  accessToken: string;
+  phoneNumberId: string;
+  to: string;
+  templateName: string;
+  languageCode: string;
+  /** Ordered body parameter values. */
+  bodyParams: string[];
+}
+
 @Injectable()
 export class WhatsAppGraphClient {
   constructor(@Inject(ENV) private readonly env: Env) {}
@@ -81,6 +91,33 @@ export class WhatsAppGraphClient {
         message_id: params.messageId,
       },
     );
+  }
+
+  async sendTemplate(params: SendTemplateParams): Promise<{ providerMessageId?: string }> {
+    const components =
+      params.bodyParams.length > 0
+        ? [
+            {
+              type: 'body',
+              parameters: params.bodyParams.map((text) => ({ type: 'text', text: String(text).slice(0, 1024) })),
+            },
+          ]
+        : undefined;
+    const response = await this.request<SendMessageResponse>(
+      params.phoneNumberId,
+      params.accessToken,
+      {
+        messaging_product: 'whatsapp',
+        to: params.to,
+        type: 'template',
+        template: {
+          name: params.templateName,
+          language: { code: params.languageCode },
+          ...(components ? { components } : {}),
+        },
+      },
+    );
+    return { providerMessageId: response.messages?.[0]?.id };
   }
 
   /** Exponential backoff on transient failures; respects Retry-After on 429. */

@@ -4,6 +4,7 @@ import { ConversationsModule } from '../conversations/conversations.module';
 import { HandoffModule } from '../handoff/handoff.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LeadsModule } from '../leads/leads.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { ReplyModule } from '../reply/reply.module';
 import { UsageModule } from '../usage/usage.module';
 import { PipelineOrchestrator } from './pipeline.orchestrator';
@@ -19,6 +20,7 @@ import { StateGuardStep } from './steps/state-guard.step';
     HandoffModule,
     KnowledgeModule,
     LeadsModule,
+    NotificationsModule,
     ReplyModule,
     UsageModule,
   ],

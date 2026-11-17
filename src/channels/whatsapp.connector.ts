@@ -223,6 +223,25 @@ export class WhatsAppConnector implements ChannelConnector {
       });
     }
   }
+
+  async sendTemplate(params: {
+    tenantId: string;
+    accountRef: string;
+    to: string;
+    templateName: string;
+    languageCode: string;
+    bodyParams: string[];
+  }): Promise<OutboundSendResult> {
+    const credentials = await this.credentials.getWhatsAppCredentials(params.tenantId);
+    return this.graph.sendTemplate({
+      accessToken: credentials.accessToken,
+      phoneNumberId: params.accountRef,
+      to: params.to,
+      templateName: params.templateName,
+      languageCode: params.languageCode,
+      bodyParams: params.bodyParams,
+    });
+  }
 }
 
 function isTrackableStatus(value: string): value is StatusEvent['status'] {

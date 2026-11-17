@@ -7,22 +7,12 @@ import { CustomerServiceWindowExpiredError } from '../../channels/meta-errors';
 import { ConversationsService } from '../../conversations/conversations.service';
 import { HandoffService } from '../../handoff/handoff.service';
 import type { HandoffReasonValue } from '../../handoff/handoff.types';
+import { NotificationService } from '../../notifications/notification.service';
 import { holdingFor } from '../../reply/reply-engine.service';
 import { replyLanguageFor } from '../../reply/reply.types';
 import { UsageService } from '../../usage/usage.service';
 import type { PipelineContext, PipelineStep } from '../pipeline-step.interface';
 
-/**
- * Step 4 — deliver or hand off.
- *
- * - `send` decisions go through the 24h customer-service window check and the
- *   channel connector, then persist the outbound row + message usage.
- * - `handoff` decisions create a durable handoff (reason + summary + lead
- *   fields), flip the conversation to handed_off and send exactly ONE holding
- *   message when the tenant enables it.
- * - state-guard pre-actions either stay silent (own number, opt-out, already
- *   handed off, loop cap) or send the polite ask-to-type text for media.
- */
 @Injectable()
 export class ReplyOrHandoffStep implements PipelineStep {
   readonly name = 'reply-or-handoff';
@@ -32,6 +22,7 @@ export class ReplyOrHandoffStep implements PipelineStep {
     private readonly conversations: ConversationsService,
     private readonly handoffs: HandoffService,
     private readonly usage: UsageService,
+    private readonly notifications: NotificationService,
   ) {}
 
   async execute(context: PipelineContext): Promise<void> {
@@ -40,16 +31,15 @@ export class ReplyOrHandoffStep implements PipelineStep {
       return;
     }
     if (context.preAction === 'media_handoff') {
-      await this.raiseHandoff(context, 'media_unsupported');
+      await this.raiseAndNotify(context, 'media_unsupported');
       await this.sendHolding(context);
       return;
     }
     if (context.preAction === 'loop_limit') {
-      // The cap exists to stop outbound spam: record the handoff, send nothing.
-      await this.raiseHandoff(context, 'loop_limit');
+      await this.raiseAndNotify(context, 'loop_limit');
       return;
     }
-    if (context.preAction) return; // own number, opt-out, already handed off
+    if (context.preAction) return;
 
     const outcome = context.replyOutcome;
     const tenant = context.tenant;
@@ -65,7 +55,7 @@ export class ReplyOrHandoffStep implements PipelineStep {
     }
 
     const reason = outcome.decision.reason;
-    const handoff = await this.raiseHandoff(context, reason, outcome.decision.detail);
+    const handoff = await this.raiseAndNotify(context, reason, outcome.decision.detail);
     const holding =
       outcome.decision.holdingText ??
       (tenant.replyConfig.holdingMessageEnabled
@@ -82,7 +72,6 @@ export class ReplyOrHandoffStep implements PipelineStep {
     });
   }
 
-  /** One holding message per handoff, localized, only when enabled. */
   private async sendHolding(context: PipelineContext, explicit?: string): Promise<void> {
     const tenant = context.tenant;
     const conversation = context.conversation;
@@ -97,6 +86,35 @@ export class ReplyOrHandoffStep implements PipelineStep {
           ]
         : undefined);
     if (holding) await this.sendSafely(context, holding);
+  }
+
+  private async raiseAndNotify(
+    context: PipelineContext,
+    reason: HandoffReasonValue,
+    detail?: string,
+  ): Promise<{ id: string } | undefined> {
+    const handoff = await this.raiseHandoff(context, reason, detail);
+    if (handoff) {
+      try {
+        const gist = (context.messages ?? []).map((m) => m.body).filter(Boolean).join(' ').slice(0, 140);
+        await this.notifications.scheduleForContext({
+          tenantId: context.tenantId,
+          conversationId: context.conversationId,
+          lead: context.lead ?? null,
+          handoffId: handoff.id,
+          handoffReason: reason,
+          trigger: 'handoff',
+          why: `Handoff: ${reason}${detail ? ` (${detail})` : ''}`,
+          lastMessageGist: gist,
+          customerPhone: context.conversation?.channelContactRef,
+          explicitHumanRequest: reason === 'customer_requested',
+          urgent: reason === 'customer_requested' || reason === 'hot_lead',
+        });
+      } catch (error) {
+        logger.warn({ msg: 'handoff alert scheduling failed (non-fatal)', reason: String((error as Error).message).slice(0, 160) });
+      }
+    }
+    return handoff;
   }
 
   private async raiseHandoff(
@@ -137,7 +155,6 @@ export class ReplyOrHandoffStep implements PipelineStep {
     }
   }
 
-  /** Send one message; blocked windows and send errors are recorded, not thrown. */
   private async sendSafely(context: PipelineContext, body: string): Promise<void> {
     if (!body.trim()) return;
     const window = await this.conversations.getFreeFormWindow(context.conversationId);
@@ -192,7 +209,7 @@ export class ReplyOrHandoffStep implements PipelineStep {
       body,
       deliveryStatus: status,
       failureReason,
-      providerMessageId: sendResult?.providerMessageId, // status webhooks key on this
+      providerMessageId: sendResult?.providerMessageId,
     });
     if (status === 'sent') {
       await this.usage.record(context.tenantId, {
