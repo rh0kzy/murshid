@@ -11,6 +11,14 @@ export interface TenantsService {
 
   /** Load the channel configuration for a tenant (credentials, greeting, etc.). */
   getChannelConfig(tenantId: string, channel: ChannelName): Promise<TenantChannelConfig | null>;
+
+  /** Minimal tenant record incl. optional retrievalConfig (confidence thresholds). */
+  getTenantById(tenantId: string): Promise<{
+    id: string;
+    slug: string;
+    name: string;
+    retrievalConfig?: unknown;
+  } | null>;
 }
 
 /**

@@ -38,6 +38,25 @@ export class TenantsService implements TenantsServiceInterface {
     };
   }
 
+  async getTenantById(tenantId: string): Promise<{
+    id: string;
+    slug: string;
+    name: string;
+    retrievalConfig?: unknown;
+  } | null> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, slug: true, name: true, retrievalConfig: true },
+    });
+    if (!tenant) return null;
+    return {
+      id: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      retrievalConfig: tenant.retrievalConfig ?? undefined,
+    };
+  }
+
   async getChannelConfig(
     tenantId: string,
     channel: ChannelName,

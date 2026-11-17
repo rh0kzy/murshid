@@ -6,7 +6,8 @@ import {
   RecipientNotAllowlistedError,
   mapMetaError,
 } from './meta-errors';
-import { TransientHttpError, WhatsAppGraphClient, computeBackoffDelay } from './whatsapp-graph.client';
+import { TransientHttpError } from '../common/retry';
+import { WhatsAppGraphClient, computeBackoffDelay } from './whatsapp-graph.client';
 
 const ENV = {
   GRAPH_API_BASE_URL: 'https://graph.local',

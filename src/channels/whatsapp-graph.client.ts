@@ -1,4 +1,5 @@
 import type { Env } from '../config/env.schema';
+import { TransientHttpError } from '../common/retry';
 import { ENV } from '../config/env.token';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -167,17 +168,6 @@ export class WhatsAppGraphClient {
       message: rawBody.slice(0, 200) || 'unknown client error',
       httpStatus: response.status,
     });
-  }
-}
-
-export class TransientHttpError extends Error {
-  constructor(
-    readonly httpStatus: number,
-    message: string,
-    readonly retryAfterMs?: number,
-  ) {
-    super(message);
-    this.name = 'TransientHttpError';
   }
 }
 
