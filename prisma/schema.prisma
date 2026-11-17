@@ -50,10 +50,44 @@ enum LeadIntent {
   rent
 }
 
-enum LeadStatus {
+enum LeadScore {
   cold
   warm
   hot
+}
+
+enum LeadPipelineStatus {
+  new
+  contacted
+  viewing_booked
+  won
+  lost
+  spam
+}
+
+enum BuyerType {
+  end_user
+  investor
+}
+
+enum NotificationChannel {
+  whatsapp
+  email
+  log
+}
+
+enum NotificationStatus {
+  queued
+  sent
+  failed
+  skipped
+}
+
+enum NotificationTrigger {
+  lead_hot
+  lead_upgraded
+  handoff
+  viewing_request
 }
 
 enum HandoffReason {
@@ -95,6 +129,10 @@ model Tenant {
   // Reply engine configuration: gate, debounce, loop limits, handoff rules,
   // holding messages, media policy (optional override; see reply/reply.config.ts).
   replyConfig    Json?    @map("reply_config")
+  // Scoring, alerting, channels, quiet hours, agent contacts (optional override).
+  alertConfig    Json?    @map("alert_config")
+  // Retention windows for message content and leads (optional override).
+  retentionConfig Json?   @map("retention_config")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -102,7 +140,9 @@ model Tenant {
   listings       Listing[]
   conversations  Conversation[]
   leads          Lead[]
+  leadNotes      LeadNote[]
   handoffs       Handoff[]
+  notifications  Notification[]
   usageLogs      UsageLog[]
   faqChunks      FaqChunk[]
   areaAliases    AreaAlias[]
@@ -188,10 +228,11 @@ model Conversation {
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
 
-  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  messages Message[]
-  leads    Lead[]
-  handoffs Handoff[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages      Message[]
+  leads         Lead[]
+  handoffs      Handoff[]
+  notifications Notification[]
 
   @@unique([tenantId, channel, channelContactRef])
   @@index([tenantId])
@@ -263,32 +304,62 @@ model Message {
 }
 
 model Lead {
-  id               String      @id @default(uuid())
-  tenantId         String      @map("tenant_id")
-  conversationId   String?     @map("conversation_id")
-  intent           LeadIntent?
-  budgetMin        Decimal?    @map("budget_min") @db.Decimal(14, 2)
-  budgetMax        Decimal?    @map("budget_max") @db.Decimal(14, 2)
-  currency         String      @default("AED")
-  area             String?
-  bedrooms         Int?
-  propertyType     String?     @map("property_type")
-  timeline         String?
-  isInvestor       Boolean?    @map("is_investor")
-  name             String?
-  phone            String?
-  status           LeadStatus  @default(cold)
-  createdAt        DateTime    @default(now()) @map("created_at")
-  updatedAt        DateTime    @updatedAt @map("updated_at")
+  id                 String             @id @default(uuid())
+  tenantId           String             @map("tenant_id")
+  conversationId     String?            @map("conversation_id")
+  // Qualification fields (merged over time; known values are never overwritten).
+  intent             LeadIntent?        // purpose: buy/rent
+  budgetMin          Decimal?           @map("budget_min") @db.Decimal(14, 2)
+  budgetMax          Decimal?           @map("budget_max") @db.Decimal(14, 2)
+  currency           String             @default("AED")
+  area               String?
+  bedrooms           Int?
+  propertyType       String?            @map("property_type")
+  timeline           String?
+  buyerType          BuyerType?         @map("buyer_type")
+  isInvestor         Boolean?           @map("is_investor")
+  name               String?
+  phone              String?
+  language           String?
+  sourceChannel      Channel?           @map("source_channel")
+  listingOfInterest  String?            @map("listing_of_interest")
+  // Qualification score (deterministic, explainable) vs agent pipeline status.
+  score              LeadScore          @default(cold)
+  scoreReasons       Json?              @map("score_reasons")
+  previousScore      LeadScore?         @map("previous_score")
+  scoreUpdatedAt     DateTime?          @map("score_updated_at")
+  status             LeadPipelineStatus @default(new)
+  firstContactAt     DateTime?          @map("first_contact_at")
+  lastAlertAt        DateTime?          @map("last_alert_at")
+  lastAlertReason    String?            @map("last_alert_reason")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
 
-  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  handoffs     Handoff[]
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation  Conversation?  @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  handoffs      Handoff[]
+  notes         LeadNote[]
+  notifications Notification[]
 
   @@unique([tenantId, phone])
   @@index([tenantId])
   @@index([tenantId, status])
+  @@index([tenantId, score])
   @@map("leads")
+}
+
+model LeadNote {
+  id        String   @id @default(uuid())
+  tenantId  String   @map("tenant_id")
+  leadId    String   @map("lead_id")
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lead   Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, leadId])
+  @@map("lead_notes")
 }
 
 model Handoff {
@@ -303,13 +374,47 @@ model Handoff {
   resolvedAt     DateTime?     @map("resolved_at")
   createdAt      DateTime      @default(now()) @map("created_at")
 
-  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation  Conversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  lead          Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  notifications Notification[]
 
   @@index([tenantId, status])
   @@index([tenantId])
   @@map("handoffs")
+}
+
+model Notification {
+  id             String              @id @default(uuid())
+  tenantId       String              @map("tenant_id")
+  leadId         String?             @map("lead_id")
+  conversationId String?             @map("conversation_id")
+  handoffId      String?             @map("handoff_id")
+  channel        NotificationChannel
+  trigger        NotificationTrigger
+  dedupeKey      String              @map("dedupe_key")
+  status         NotificationStatus  @default(queued)
+  attempts       Int                 @default(0)
+  lastError      String?             @map("last_error")
+  skipReason     String?             @map("skip_reason")
+  // Rendered alert payload/metadata (PII already masked where appropriate).
+  payload        Json?
+  queuedAt       DateTime            @default(now()) @map("queued_at")
+  sentAt         DateTime?           @map("sent_at")
+  failedAt       DateTime?           @map("failed_at")
+  skippedAt      DateTime?           @map("skipped_at")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lead         Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  handoff      Handoff?      @relation(fields: [handoffId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, queuedAt])
+  @@index([tenantId, dedupeKey, queuedAt])
+  @@index([tenantId, trigger, createdAt])
+  @@map("notifications")
 }
 
 model UsageLog {

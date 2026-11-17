@@ -93,6 +93,8 @@ function tenant(overrides: Record<string, unknown> = {}): TenantReplySettings {
     openingHours: {},
     escalation: {},
     retrievalConfig: {},
+    alertConfig: null,
+    retentionConfig: null,
     replyConfig: resolveReplyConfig(overrides),
   };
 }

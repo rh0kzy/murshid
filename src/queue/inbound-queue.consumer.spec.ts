@@ -61,6 +61,7 @@ interface Fakes {
 
 function makeConsumer(fakes: Fakes, env = ENV): InboundQueueConsumer {
   const channels = { get: () => fakes.connector as unknown as ChannelConnector };
+  const prisma = { tenant: { findUnique: jest.fn().mockResolvedValue(null) }, handoff: { findFirst: jest.fn(), update: jest.fn() } };
   return new InboundQueueConsumer(
     undefined as never,
     env,
@@ -69,6 +70,7 @@ function makeConsumer(fakes: Fakes, env = ENV): InboundQueueConsumer {
     fakes.conversations as never,
     fakes.usage as never,
     fakes.turns as never,
+    prisma as never,
   );
 }
 

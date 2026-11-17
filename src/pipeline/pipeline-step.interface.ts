@@ -51,8 +51,16 @@ export interface PipelineContext {
 
   /** Set by the reply-engine step with the full compose outcome. */
   replyOutcome?: ReplyOutcome;
-  /** Lead upserted for this turn (used by handoff records). */
+  /** Lead upserted for this turn (used by handoff records/alerts). */
   leadId?: string;
+  lead?: import('../leads/leads.types').LeadRecord;
+  leadScoring?: {
+    previousScore?: 'cold' | 'warm' | 'hot';
+    becameHot: boolean;
+    meaningfulUpgrade: boolean;
+    score: 'cold' | 'warm' | 'hot';
+    reasons: string[];
+  };
 
   /** 'high' | 'medium' | 'low' from the retrieval confidence signal. */
   confidenceSignal?: string;

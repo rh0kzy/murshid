@@ -21,7 +21,6 @@ export class TenantsService implements TenantsServiceInterface {
     channel: ChannelName,
     accountRef: string,
   ): Promise<TenantRecord | null> {
-    // Unique index on (channel, external_account_ref) makes this O(1).
     const row = await this.prisma.tenantChannel.findUnique({
       where: {
         channel_externalAccountRef: { channel, externalAccountRef: accountRef },
@@ -72,6 +71,8 @@ export class TenantsService implements TenantsServiceInterface {
       escalation: tenant.escalation,
       retrievalConfig: tenant.retrievalConfig,
       replyConfig: resolveReplyConfig(tenant.replyConfig),
+      alertConfig: tenant.alertConfig ?? tenant.escalation ?? null,
+      retentionConfig: tenant.retentionConfig ?? null,
     };
   }
 
@@ -79,7 +80,6 @@ export class TenantsService implements TenantsServiceInterface {
     tenantId: string,
     channel: ChannelName,
   ): Promise<TenantChannelConfig | null> {
-    // TODO(tenants): decrypt credentials here once at-rest encryption exists.
     const row = await this.prisma.tenantChannel.findUnique({
       where: { tenantId_channel: { tenantId, channel } },
     });

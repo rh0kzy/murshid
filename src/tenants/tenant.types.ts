@@ -17,4 +17,7 @@ export interface TenantReplySettings extends TenantRecord {
   retrievalConfig: unknown;
   /** Already merged with defaults by TenantsService. */
   replyConfig: ReplyConfig;
+  /** Raw/merged alert config (scoring, channels, quiet hours, agent contacts). */
+  alertConfig: unknown;
+  retentionConfig: unknown;
 }

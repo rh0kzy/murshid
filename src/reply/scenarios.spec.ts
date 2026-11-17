@@ -88,6 +88,8 @@ describe('reply scenario suite (33 deterministic scenarios)', () => {
           openingHours: {},
           escalation: {},
           retrievalConfig: {},
+          alertConfig: null,
+          retentionConfig: null,
           replyConfig: resolveReplyConfig(undefined),
         },
         conversation: { unclearTurns: scenario.conversationUnclearTurns ?? 0 },
