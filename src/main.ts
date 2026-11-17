@@ -20,6 +20,9 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     // Framework logs go through the same pino pipeline.
     logger: new PinoNestLogger(),
+    // Keep the raw body on the request: X-Hub-Signature-256 must be computed
+    // over the EXACT bytes Meta sent, not over the re-serialized JSON.
+    rawBody: true,
   });
   app.set('trust proxy', 1);
   app.enableShutdownHooks();
