@@ -13,6 +13,8 @@ export interface LlmCompletionRequest {
   temperature?: number;
   maxTokens?: number;
   model?: string;
+  /** Ask the provider for a JSON object response (understanding/generation). */
+  responseFormat?: 'json';
 }
 
 export interface LlmCompletionResult {

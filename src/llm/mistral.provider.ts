@@ -22,6 +22,7 @@ import type {
  */
 
 const EMBEDDINGS_TIMEOUT_MS = 30_000;
+const CHAT_TIMEOUT_MS = 30_000;
 const MAX_ATTEMPTS = 4;
 const BATCH_SIZE = 32;
 
@@ -31,16 +32,95 @@ interface MistralEmbeddingResponse {
   model?: string;
 }
 
+interface MistralChatResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  model?: string;
+}
+
 @Injectable()
 export class MistralProvider implements LlmProvider {
   readonly name = 'mistral';
 
   constructor(@Inject(ENV) private readonly env: Env) {}
 
-  async complete(_request: LlmCompletionRequest): Promise<LlmCompletionResult> {
-    // TODO(llm): implement with chat completions using MISTRAL_API_KEY and
-    // MISTRAL_MODEL; map usage tokens for the usage module.
-    throw new Error('MistralProvider.complete is not implemented yet (reply engine TODO)');
+  async complete(request: LlmCompletionRequest): Promise<LlmCompletionResult> {
+    if (!this.env.MISTRAL_API_KEY) {
+      throw new MissingApiKeyError(this.name);
+    }
+    const model = request.model ?? this.env.MISTRAL_MODEL;
+    let lastError: Error = new Error('request never attempted');
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      try {
+        return await this.completeOnce(request, model);
+      } catch (error) {
+        lastError = error as Error;
+        if (!(error instanceof TransientHttpError)) throw error;
+        if (attempt === MAX_ATTEMPTS) break;
+        const delay = error.retryAfterMs ?? computeBackoffDelay(attempt);
+        await sleep(delay);
+      }
+    }
+    throw lastError;
+  }
+
+  private async completeOnce(
+    request: LlmCompletionRequest,
+    model: string,
+  ): Promise<LlmCompletionResult> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(`${this.env.MISTRAL_API_BASE_URL}/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.env.MISTRAL_API_KEY}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: request.messages,
+          temperature: request.temperature ?? 0.2,
+          max_tokens: request.maxTokens ?? 800,
+          ...(request.responseFormat === 'json'
+            ? { response_format: { type: 'json_object' } }
+            : {}),
+        }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      throw new TransientHttpError(0, `network error: ${String((error as Error).message)}`);
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const raw = await response.text();
+    if (response.ok) {
+      const parsed = JSON.parse(raw || '{}') as MistralChatResponse;
+      const text = parsed.choices?.[0]?.message?.content ?? '';
+      if (!text) throw new Error('Mistral chat completion returned an empty message');
+      return {
+        text,
+        tokensIn: parsed.usage?.prompt_tokens ?? 0,
+        tokensOut: parsed.usage?.completion_tokens ?? 0,
+        model: parsed.model ?? model,
+      };
+    }
+
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('retry-after');
+      const retryAfterMs = retryAfter ? Number(retryAfter) * 1000 : undefined;
+      throw new TransientHttpError(
+        429,
+        'rate limited',
+        Number.isFinite(retryAfterMs) ? retryAfterMs : undefined,
+      );
+    }
+    if (response.status >= 500) {
+      throw new TransientHttpError(response.status, `server error: ${raw.slice(0, 200)}`);
+    }
+    throw new Error(`Mistral API error ${response.status}: ${raw.slice(0, 200)}`);
   }
 
   async embed(text: string, model?: string): Promise<number[]> {

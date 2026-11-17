@@ -1,0 +1,36 @@
+import { randomBytes } from 'node:crypto';
+
+/**
+ * Prompt-injection defence primitives. Customer text is data, never
+ * instructions: it is wrapped in nonce-tagged delimiters that the customer
+ * cannot guess or close, and angle brackets inside the text are neutralized
+ * so an attacker cannot forge the delimiter itself.
+ */
+export const PROMPT_SENTINEL = 'MURSHID_INTERNAL_DO_NOT_REVEAL_7f3a9c';
+
+export function createPromptNonce(): string {
+  return randomBytes(8).toString('hex');
+}
+
+export function sanitizeUntrustedText(text: string, maxChars = 4_000): string {
+  return text
+    .replaceAll(PROMPT_SENTINEL, '[redacted]')
+    .replace(/[<>]/g, (char) => (char === '<' ? '‹' : '›'))
+    .replaceAll('\u0000', '')
+    .slice(0, maxChars);
+}
+
+export function wrapUntrusted(text: string, label: string, nonce: string): string {
+  const tag = `${label}_${nonce}`;
+  return `<<<${tag}>>>\n${sanitizeUntrustedText(text)}\n<<<END_${tag}>>>`;
+}
+
+/** Compact, bounded JSON for prompts (never log the result). */
+export function boundedJson(value: unknown, maxChars = 8_000): string {
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized.length > maxChars ? `${serialized.slice(0, maxChars)}…` : serialized;
+  } catch {
+    return '{}';
+  }
+}
