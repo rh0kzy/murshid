@@ -14,6 +14,7 @@ import { LeadsModule } from './leads/leads.module';
 import { HandoffModule } from './handoff/handoff.module';
 import { UsageModule } from './usage/usage.module';
 import { HealthModule } from './health/health.module';
+import { ListingsModule } from './listings/listings.module';
 import { CorrelationMiddleware } from './common/correlation.middleware';
 
 @Module({
@@ -32,6 +33,7 @@ import { CorrelationMiddleware } from './common/correlation.middleware';
     HandoffModule,
     UsageModule,
     HealthModule,
+    ListingsModule,
   ],
 })
 export class AppModule implements NestModule {

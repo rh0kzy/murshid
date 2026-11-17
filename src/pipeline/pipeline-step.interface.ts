@@ -20,7 +20,13 @@ import type { InboundEvent } from '../channels/channel-connector.interface';
   /** 'positive' | 'neutral' | 'negative' after the sentiment step. */
   sentiment?: string;
   /** Matching listings produced by the retrieval step (knowledge module). */
-  retrievedListings?: Array<{ listingId: string; score: number }>;
+  retrievedListings?: Array<{ listingId: string; reference: string; title: string; score: number }>;
+  /** Matching FAQ chunks from the retrieval step. */
+  retrievedFaqs?: Array<{ chunkId: string; title: string; score: number }>;
+  /** 'high' | 'medium' | 'low' from the retrieval confidence signal. */
+  confidenceSignal?: string;
+  /** Set by the retrieval step when embeddings/search failed → hand off. */
+  retrievalUnavailable?: boolean;
   /** Confidence score of the draft reply (0..1). */
   confidence?: number;
   /** Draft reply text, present when the bot answers. */
