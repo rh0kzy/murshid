@@ -1,6 +1,7 @@
 import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import type Redis from 'ioredis';
+import { Public } from '../common/auth/public.decorator';
 import { PrismaService } from '../common/prisma.service';
 import { REDIS_CONNECTION } from '../queue/inbound-queue.producer';
 
@@ -9,6 +10,7 @@ import { REDIS_CONNECTION } from '../queue/inbound-queue.producer';
  * can do its job — PostgreSQL and Redis reachable. Both used by the
  * compose healthchecks.
  */
+@Public()
 @Controller()
 export class HealthController {
   constructor(

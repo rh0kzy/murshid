@@ -3,18 +3,14 @@ import { correlation } from '../common/correlation';
 import type { PipelineContext } from './pipeline-step.interface';
 import { PipelineStep } from './pipeline-step.interface';
 import { runPipelineSteps } from './pipeline.runner';
-import { ConfidenceCheckStep } from './steps/confidence-check.step';
 import { DedupeStep } from './steps/dedupe.step';
-import { LanguageDetectionStep } from './steps/language-detection.step';
+import { ReplyEngineStep } from './steps/reply-engine.step';
 import { ReplyOrHandoffStep } from './steps/reply-or-handoff.step';
-import { RetrievalStep } from './steps/retrieval.step';
-import { SentimentStep } from './steps/sentiment.step';
-import { VoiceTranscriptionStep } from './steps/voice-transcription.step';
+import { StateGuardStep } from './steps/state-guard.step';
 
 /**
- * Ordered inbound pipeline:
- * dedupe → language detection → voice transcription → sentiment →
- * retrieval → confidence check → reply or handoff.
+ * Ordered inbound reply pipeline:
+ * dedupe → state guard → reply engine → reply or handoff.
  *
  * The order is fixed by constructor injection (order is part of the
  * contract, not discovered dynamically). No business logic lives here:
@@ -27,22 +23,11 @@ export class PipelineOrchestrator {
 
   constructor(
     dedupe: DedupeStep,
-    languageDetection: LanguageDetectionStep,
-    voiceTranscription: VoiceTranscriptionStep,
-    sentiment: SentimentStep,
-    retrieval: RetrievalStep,
-    confidenceCheck: ConfidenceCheckStep,
+    stateGuard: StateGuardStep,
+    replyEngine: ReplyEngineStep,
     replyOrHandoff: ReplyOrHandoffStep,
   ) {
-    this.steps = [
-      dedupe,
-      languageDetection,
-      voiceTranscription,
-      sentiment,
-      retrieval,
-      confidenceCheck,
-      replyOrHandoff,
-    ];
+    this.steps = [dedupe, stateGuard, replyEngine, replyOrHandoff];
   }
 
   process(context: PipelineContext): Promise<void> {

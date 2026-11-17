@@ -1,6 +1,5 @@
 import { InboundQueueConsumer } from './inbound-queue.consumer';
 import type { ChannelConnector } from '../channels/channel-connector.interface';
-import { PipelineOrchestrator } from '../pipeline/pipeline.orchestrator';
 import type { Env } from '../config/env.schema';
 
 /**
@@ -54,10 +53,10 @@ interface FakeConversations {
 
 interface Fakes {
   connector: FakeConnector;
-  tenants: { findByChannelAccountRef: jest.Mock };
+  tenants: { findByChannelAccountRef: jest.Mock; getReplySettings: jest.Mock };
   conversations: FakeConversations;
   usage: { record: jest.Mock };
-  pipeline: { process: jest.Mock };
+  turns: { schedule: jest.Mock };
 }
 
 function makeConsumer(fakes: Fakes, env = ENV): InboundQueueConsumer {
@@ -69,7 +68,7 @@ function makeConsumer(fakes: Fakes, env = ENV): InboundQueueConsumer {
     fakes.tenants as never,
     fakes.conversations as never,
     fakes.usage as never,
-    fakes.pipeline as unknown as PipelineOrchestrator,
+    fakes.turns as never,
   );
 }
 
@@ -99,6 +98,10 @@ function baseFakes(): Fakes {
       findByChannelAccountRef: jest
         .fn()
         .mockResolvedValue({ id: 't-1', slug: 's', name: 'T', languages: ['ar', 'en'], timezone: 'UTC' }),
+      getReplySettings: jest.fn().mockResolvedValue({
+        id: 't-1',
+        replyConfig: { debounceMs: 3000 },
+      }),
     },
     conversations: {
       findOrCreateByContact: jest
@@ -113,12 +116,12 @@ function baseFakes(): Fakes {
       resolveTenantByOutboundProviderId: jest.fn().mockResolvedValue({ tenantId: 't-1' }),
     },
     usage: { record: jest.fn().mockResolvedValue(undefined) },
-    pipeline: { process: jest.fn().mockResolvedValue(undefined) },
+    turns: { schedule: jest.fn().mockResolvedValue('job-1') },
   };
 }
 
 describe('InboundQueueConsumer.processEnvelope', () => {
-  it('persists the message and runs the pipeline once', async () => {
+  it('persists the message and schedules one debounced reply turn', async () => {
     const fakes = baseFakes();
     const consumer = makeConsumer(fakes);
 
@@ -133,13 +136,14 @@ describe('InboundQueueConsumer.processEnvelope', () => {
       'c-1',
       expect.objectContaining({ providerMessageId: 'wamid.consumer-1', direction: 'inbound' }),
     );
-    expect(fakes.pipeline.process).toHaveBeenCalledTimes(1);
-    expect(fakes.pipeline.process).toHaveBeenCalledWith(
+    expect(fakes.turns.schedule).toHaveBeenCalledTimes(1);
+    expect(fakes.turns.schedule).toHaveBeenCalledWith(
       expect.objectContaining({
         tenantId: 't-1',
         conversationId: 'c-1',
-        messageId: 'm-1',
+        latestMessageId: 'm-1',
       }),
+      3000,
     );
     expect(fakes.usage.record).toHaveBeenCalledWith(
       't-1',
@@ -150,7 +154,7 @@ describe('InboundQueueConsumer.processEnvelope', () => {
     );
   });
 
-  it('drops messages from an UNKNOWN phone_number_id safely (no persistence, no pipeline)', async () => {
+  it('drops messages from an UNKNOWN phone_number_id safely (no persistence, no turn)', async () => {
     const fakes = baseFakes();
     fakes.tenants.findByChannelAccountRef = jest.fn().mockResolvedValue(null);
     const consumer = makeConsumer(fakes);
@@ -165,11 +169,11 @@ describe('InboundQueueConsumer.processEnvelope', () => {
 
     expect(fakes.conversations.findOrCreateByContact).not.toHaveBeenCalled();
     expect(fakes.conversations.appendMessage).not.toHaveBeenCalled();
-    expect(fakes.pipeline.process).not.toHaveBeenCalled();
+    expect(fakes.turns.schedule).not.toHaveBeenCalled();
     expect(fakes.usage.record).not.toHaveBeenCalled();
   });
 
-  it('absorbs duplicate wamid (webhook retry) without running the pipeline again', async () => {
+  it('absorbs duplicate wamid (webhook retry) without scheduling another turn', async () => {
     const fakes = baseFakes();
     fakes.conversations.appendMessage = jest
       .fn()
@@ -186,7 +190,7 @@ describe('InboundQueueConsumer.processEnvelope', () => {
       receivedAt: new Date().toISOString(),
     });
 
-    expect(fakes.pipeline.process).not.toHaveBeenCalled();
+    expect(fakes.turns.schedule).not.toHaveBeenCalled();
     expect(fakes.usage.record).not.toHaveBeenCalled();
   });
 
@@ -217,7 +221,7 @@ describe('InboundQueueConsumer.processEnvelope', () => {
       'delivered',
       undefined,
     );
-    expect(fakes.pipeline.process).not.toHaveBeenCalled();
+    expect(fakes.turns.schedule).not.toHaveBeenCalled();
   });
 
   it('drops status updates for unknown outbound messages', async () => {

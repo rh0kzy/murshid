@@ -12,6 +12,7 @@ import {
   UseFilters,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { Public } from '../common/auth/public.decorator';
 import { logger } from '../common/logger';
 import { ChannelRegistry } from '../channels/channel.registry';
 import type { ChannelName } from '../channels/channel-connector.interface';
@@ -32,6 +33,7 @@ import { WhatsappSignatureService } from './whatsapp-signature.service';
  *   constant-time compare). Invalid or missing → rejected, logged WITHOUT
  *   payload details.
  */
+@Public()
 @UseFilters(WebhookExceptionFilter)
 @Controller('webhooks')
 export class WebhooksController {

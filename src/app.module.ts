@@ -1,5 +1,7 @@
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AdminApiKeyGuard } from './common/auth/admin-api-key.guard';
 import { ConfigModule } from './config/config.module';
 import { PrismaModule } from './common/prisma.module';
 import { QueueModule } from './queue/queue.module';
@@ -34,6 +36,10 @@ import { CorrelationMiddleware } from './common/correlation.middleware';
     UsageModule,
     HealthModule,
     ListingsModule,
+  ],
+  providers: [
+    // Fail-closed admin authentication for every route that is not @Public().
+    { provide: APP_GUARD, useClass: AdminApiKeyGuard },
   ],
 })
 export class AppModule implements NestModule {

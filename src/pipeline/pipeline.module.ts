@@ -1,27 +1,32 @@
 import { Module } from '@nestjs/common';
 import { ChannelsModule } from '../channels/channels.module';
 import { ConversationsModule } from '../conversations/conversations.module';
+import { HandoffModule } from '../handoff/handoff.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
+import { LeadsModule } from '../leads/leads.module';
+import { ReplyModule } from '../reply/reply.module';
 import { UsageModule } from '../usage/usage.module';
 import { PipelineOrchestrator } from './pipeline.orchestrator';
-import { ConfidenceCheckStep } from './steps/confidence-check.step';
 import { DedupeStep } from './steps/dedupe.step';
-import { LanguageDetectionStep } from './steps/language-detection.step';
+import { ReplyEngineStep } from './steps/reply-engine.step';
 import { ReplyOrHandoffStep } from './steps/reply-or-handoff.step';
-import { RetrievalStep } from './steps/retrieval.step';
-import { SentimentStep } from './steps/sentiment.step';
-import { VoiceTranscriptionStep } from './steps/voice-transcription.step';
+import { StateGuardStep } from './steps/state-guard.step';
 
 @Module({
-  imports: [ChannelsModule, ConversationsModule, KnowledgeModule, UsageModule],
+  imports: [
+    ChannelsModule,
+    ConversationsModule,
+    HandoffModule,
+    KnowledgeModule,
+    LeadsModule,
+    ReplyModule,
+    UsageModule,
+  ],
   providers: [
     PipelineOrchestrator,
     DedupeStep,
-    LanguageDetectionStep,
-    VoiceTranscriptionStep,
-    SentimentStep,
-    RetrievalStep,
-    ConfidenceCheckStep,
+    StateGuardStep,
+    ReplyEngineStep,
     ReplyOrHandoffStep,
   ],
   exports: [PipelineOrchestrator],

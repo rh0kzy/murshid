@@ -4,6 +4,8 @@ import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
 import { InboundQueueProducer, REDIS_CONNECTION } from './inbound-queue.producer';
 import { InboundQueueConsumer } from './inbound-queue.consumer';
+import { ReplyTurnProducer } from './reply-turn.producer';
+import { ReplyTurnConsumer } from './reply-turn.consumer';
 import { EmbeddingsQueueProducer } from './embeddings-queue.producer';
 import { EmbeddingsQueueConsumer } from './embeddings-queue.consumer';
 import { PipelineModule } from '../pipeline/pipeline.module';
@@ -25,12 +27,16 @@ const redisConnectionProvider: Provider = {
     redisConnectionProvider,
     InboundQueueProducer,
     InboundQueueConsumer,
+    ReplyTurnProducer,
+    ReplyTurnConsumer,
     EmbeddingsQueueProducer,
     EmbeddingsQueueConsumer,
   ],
   exports: [
     InboundQueueProducer,
     InboundQueueConsumer,
+    ReplyTurnProducer,
+    ReplyTurnConsumer,
     EmbeddingsQueueProducer,
     EmbeddingsQueueConsumer,
     REDIS_CONNECTION,

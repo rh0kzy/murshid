@@ -12,10 +12,10 @@ import type { InboundEvent, StatusEvent } from '../channels/channel-connector.in
 import { TenantsService } from '../tenants/tenants.service';
 import { ConversationsService } from '../conversations/conversations.service';
 import { UsageService } from '../usage/usage.service';
-import { PipelineOrchestrator } from '../pipeline/pipeline.orchestrator';
-import type { PipelineContext } from '../pipeline/pipeline-step.interface';
 import type { WebhookEnvelopeJob } from './webhook-envelope.job';
 import { INBOUND_QUEUE, REDIS_CONNECTION } from './inbound-queue.producer';
+import { DEFAULT_REPLY_CONFIG } from '../reply/reply.config';
+import { ReplyTurnProducer } from './reply-turn.producer';
 
 /**
  * Consumer for the `inbound` queue. Per webhook envelope:
@@ -41,7 +41,7 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly tenants: TenantsService,
     private readonly conversations: ConversationsService,
     private readonly usage: UsageService,
-    private readonly pipeline: PipelineOrchestrator,
+    private readonly turns: ReplyTurnProducer,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -189,21 +189,27 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
           })
           .catch(() => undefined);
 
-        const context: PipelineContext = {
-          tenantId: tenant.id,
-          conversationId: conversation.id,
-          messageId: persisted.message.id,
-          event,
-        };
         logger.info({
-          msg: 'inbound message persisted, starting pipeline',
+          msg: 'inbound message persisted, scheduling debounced reply turn',
           tenantId: tenant.id,
           conversationId: conversation.id,
           type: event.type,
           senderRef: maskPhoneNumber(event.senderRef),
           messageRef: safeMessageRef(event.providerMessageId),
         });
-        await this.pipeline.process(context);
+        const settings = await this.tenants.getReplySettings(tenant.id);
+        const delayMs = settings?.replyConfig.debounceMs ?? DEFAULT_REPLY_CONFIG.debounceMs;
+        await this.turns.schedule(
+          {
+            tenantId: tenant.id,
+            conversationId: conversation.id,
+            channel,
+            accountRef: event.accountRef,
+            senderRef: event.senderRef,
+            latestMessageId: persisted.message.id,
+          },
+          delayMs,
+        );
       },
     );
   }
