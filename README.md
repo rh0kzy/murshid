@@ -457,3 +457,44 @@ After approval, configure per tenant: `alertConfig.whatsappTemplate = { "name": 
 - **Agent WhatsApp command context**: resume/استئناف resumes the most recent open handoff (no per-alert reply threading).
 - Dashboard/UI, raw payload offloading, Instagram/Facebook connectors.
 
+
+## Owner dashboard (`dashboard/`)
+
+A separate Next.js (App Router, TypeScript strict, Tailwind, shadcn/ui, Recharts) operator dashboard for Massar Agency lives in [`dashboard/`](dashboard/). It is bilingual (English/Arabic with RTL), supports light/dark themes, and shows real backend data only (no hardcoded numbers; empty/loading/error states everywhere). Inbox and overview views poll for live updates.
+
+**Security model:** the NestJS `ADMIN_API_KEY` is used **server-side only** (server components / route handlers / server actions) and is never sent to the browser. Operator login uses credentials from environment variables with **bcrypt-hashed password comparison**, an **httpOnly signed session cookie** (JWT/HMAC), **login rate limiting**, **CSRF protection** on mutations, and secure headers. The dashboard fails closed if required environment variables are missing. Phone numbers are masked by default with an explicit operator reveal action.
+
+> **Important:** do **not** deploy this dashboard publicly until the backend has proper per-user authentication/authorization and the API is not exposed to untrusted networks. The current model is a single-operator admin key + operator login intended for trusted/local use.
+
+### Dashboard environment (`dashboard/.env.local`)
+
+Copy `dashboard/.env.example` to `dashboard/.env.local` and fill:
+
+| Variable | Purpose |
+|---|---|
+| `BACKEND_URL` | NestJS API base URL reachable from the dashboard server (e.g. `http://localhost:3000`) |
+| `ADMIN_API_KEY` | Same value as backend `ADMIN_API_KEY` (server-side only) |
+| `OPERATOR_USERNAME` | Operator login username |
+| `OPERATOR_PASSWORD_HASH` | Bcrypt hash of the operator password (e.g. `node -e "require('bcryptjs').hash('your-password',12).then(console.log)"` run from `dashboard/`) |
+| `SESSION_SECRET` | Secret for signing the httpOnly session cookie (min 32 chars) |
+
+### Run locally
+
+```bash
+# install dashboard deps once
+pnpm --dir dashboard install
+
+# terminal 1 (or use dev:all): backend
+pnpm dev:backend
+
+# terminal 2: dashboard
+pnpm dev:dashboard
+
+# single command to run backend and dashboard together
+pnpm dev:all
+```
+
+Dashboard: http://localhost:3001 (Next.js default) when port 3000 is used by the backend — set `PORT=3001` for the dashboard dev server if needed (`PORT=3001 pnpm dev:dashboard`), or run backend on a different port. The backend must be running and reachable at `BACKEND_URL` with a valid `ADMIN_API_KEY`.
+
+**P0 pages:** login, clients overview, tenant overview (metric cards + charts), leads table with filters and lead detail (timeline, status change, notes), handoff inbox with resume/close actions, conversation transcript viewer, AI cost & usage. **P1 placeholders** (listings import UI, tenant settings editor, privacy delete flow) are present in navigation but not enabled until P0 is fully verified.
+
