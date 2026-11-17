@@ -3,6 +3,7 @@ import { parseEnv } from './env.schema';
 const validEnv = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/db',
   REDIS_URL: 'redis://localhost:6379',
+  ENCRYPTION_KEY: 'a'.repeat(64),
 };
 
 describe('env schema validation', () => {
@@ -31,16 +32,32 @@ describe('env schema validation', () => {
   });
 
   it('rejects MISTRAL_API_KEY missing in production but allows it in development', () => {
-    expect(() => parseEnv({ ...validEnv, NODE_ENV: 'production' })).toThrow(
+    const prodBase = { ...validEnv, NODE_ENV: 'production', WHATSAPP_APP_SECRET: 'sig-secret' };
+    expect(() => parseEnv({ ...prodBase })).toThrow(
       /MISTRAL_API_KEY is required when NODE_ENV=production/,
     );
     expect(() =>
       parseEnv({
-        ...validEnv,
-        NODE_ENV: 'production',
+        ...prodBase,
         MISTRAL_API_KEY: 'test-key',
       }),
     ).not.toThrow();
+  });
+
+  it('rejects WHATSAPP_APP_SECRET missing in production', () => {
+    expect(() =>
+      parseEnv({
+        ...validEnv,
+        NODE_ENV: 'production',
+        MISTRAL_API_KEY: 'k',
+      }),
+    ).toThrow(/WHATSAPP_APP_SECRET is required when NODE_ENV=production/);
+  });
+
+  it('rejects an ENCRYPTION_KEY that does not decode to 32 bytes', () => {
+    expect(() => parseEnv({ ...validEnv, ENCRYPTION_KEY: 'a'.repeat(32) })).toThrow(
+      /ENCRYPTION_KEY must decode to exactly 32 bytes/,
+    );
   });
 
   it('coerces PORT from a string', () => {

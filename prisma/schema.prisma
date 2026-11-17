@@ -69,12 +69,6 @@ enum HandoffStatus {
   resolved
 }
 
-enum UsageKind {
-  llm_completion
-  llm_embedding
-  conversation
-}
-
 model Tenant {
   id             String   @id @default(uuid())
   slug           String   @unique
@@ -159,6 +153,8 @@ model Conversation {
   channelContactRef String            @map("channel_contact_ref")
   language          String?
   status            ConversationStatus @default(open)
+  // Anchor of the 24-hour customer service window (last inbound message).
+  lastInboundAt     DateTime?         @map("last_inbound_at")
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
 
@@ -172,20 +168,55 @@ model Conversation {
   @@map("conversations")
 }
 
+/// Inbound media payload normalization: the webhook stores WHAT arrived;
+/// enrichment (transcription, caption analysis) happens in the pipeline.
+enum MessagePayloadType {
+  text
+  audio
+  image
+  interactive
+  location
+  unsupported
+}
+
+/// Outbound delivery tracking, updated by WhatsApp status webhooks.
+enum DeliveryStatus {
+  queued
+  sent
+  delivered
+  read
+  failed
+  blocked
+}
+
+enum UsageKind {
+  llm_completion
+  llm_embedding
+  conversation
+  message
+}
+
 model Message {
-  id                String          @id @default(uuid())
-  tenantId          String          @map("tenant_id")
-  conversationId    String          @map("conversation_id")
+  id                String             @id @default(uuid())
+  tenantId          String             @map("tenant_id")
+  conversationId    String             @map("conversation_id")
   direction         MessageDirection
   channel           Channel
+  type              MessagePayloadType @default(text)
   // Provider message id — the dedupe key (see @@unique below).
-  providerMessageId String?         @map("provider_message_id")
+  providerMessageId String?            @map("provider_message_id")
   language          String?
   sentiment         String?
   body              String?
+  // Media references (audio voice notes, images). Download happens later.
+  mediaId           String?            @map("media_id")
+  mediaMimeType     String?            @map("media_mime_type")
   // Reference (URI/id) of the untouched raw payload stored outside the DB.
-  rawPayloadRef     String?         @map("raw_payload_ref")
-  createdAt         DateTime        @default(now()) @map("created_at")
+  rawPayloadRef     String?            @map("raw_payload_ref")
+  // Outbound delivery lifecycle (null for inbound messages).
+  deliveryStatus    DeliveryStatus?    @map("delivery_status")
+  failureReason     String?            @map("failure_reason")
+  createdAt         DateTime           @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 

@@ -45,10 +45,10 @@ async function main(): Promise<void> {
     create: {
       tenantId: tenant.id,
       channel: 'whatsapp',
-      // Fake demo number. Real credentials are TODO(security): encrypted at rest.
+      // Fake demo number. Real credentials are stored encrypted via
+      // scripts/set-channel-credentials.ts (never in plaintext).
       externalAccountRef: 'wa-demo-15551234567',
       displayName: 'Horizon Realty — WhatsApp',
-      credentials: {},
       status: 'connected',
     },
   });
