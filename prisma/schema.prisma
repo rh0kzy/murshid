@@ -1,0 +1,265 @@
+// Murshid — multi-tenant schema. Every business table carries tenant_id.
+// NOTE: the listings.embedding vector(1024) column is intentionally NOT
+// declared here: Prisma has no native vector type, so it is created by the
+// raw-SQL pgvector migration and accessed only via $queryRaw in the
+// knowledge module.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Channel {
+  whatsapp
+  instagram
+  facebook
+}
+
+enum ListingPurpose {
+  sale
+  rent
+}
+
+enum ListingStatus {
+  draft
+  active
+  reserved
+  sold
+  rented
+  archived
+}
+
+enum ConversationStatus {
+  open
+  waiting_human
+  closed
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+}
+
+enum LeadIntent {
+  buy
+  rent
+}
+
+enum LeadStatus {
+  cold
+  warm
+  hot
+}
+
+enum HandoffReason {
+  low_confidence
+  hot_lead
+  customer_requested
+  off_hours
+  other
+}
+
+enum HandoffStatus {
+  open
+  acknowledged
+  resolved
+}
+
+enum UsageKind {
+  llm_completion
+  llm_embedding
+  conversation
+}
+
+model Tenant {
+  id             String   @id @default(uuid())
+  slug           String   @unique
+  name           String
+  languages      Json     // e.g. ["ar","en"] — ISO 639-1
+  tone           String?
+  timezone       String   @default("Asia/Dubai")
+  // Opening hours: { days: [1..7], start: "09:00", end: "18:00" }
+  openingHours   Json     @map("opening_hours")
+  // Escalation rules: { lowConfidenceThreshold, hotLeadAlert, offHoursAlert }
+  escalation     Json     @map("escalation")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  channels       TenantChannel[]
+  listings       Listing[]
+  conversations  Conversation[]
+  leads          Lead[]
+  handoffs       Handoff[]
+  usageLogs      UsageLog[]
+
+  @@map("tenants")
+}
+
+/// One connected channel (WhatsApp number, IG account, FB page) per tenant.
+model TenantChannel {
+  id                 String   @id @default(uuid())
+  tenantId           String   @map("tenant_id")
+  channel            Channel
+  // Provider identifier that owns the webhook (phone number id, IG account id...).
+  externalAccountRef String   @map("external_account_ref")
+  displayName        String?  @map("display_name")
+  // Placeholder for channel credentials. TODO(security): encrypt at rest
+  // (envelope encryption); never store app secrets in plaintext.
+  credentials        Json?
+  status             String   @default("connected")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, channel])
+  @@unique([channel, externalAccountRef])
+  @@index([tenantId])
+  @@map("tenant_channels")
+}
+
+model Listing {
+  id                  String        @id @default(uuid())
+  tenantId            String        @map("tenant_id")
+  reference           String
+  title               String
+  propertyType        String        @map("property_type")
+  purpose             ListingPurpose
+  price               Decimal       @db.Decimal(14, 2)
+  currency            String        @default("AED")
+  area                String
+  bedrooms            Int?
+  sizeSqft            Int           @map("size_sqft")
+  status              ListingStatus @default(active)
+  viewingAvailability String?       @map("viewing_availability")
+  paymentPlanNotes    String?       @map("payment_plan_notes")
+  photoUrl            String?       @map("photo_url")
+  portalUrl           String?       @map("portal_url")
+  description         String
+  // embedding vector(1024) added by migration 2 (pgvector); see module header.
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, reference])
+  @@index([tenantId])
+  @@index([tenantId, purpose, status])
+  @@index([tenantId, area])
+  @@map("listings")
+}
+
+model Conversation {
+  id                String            @id @default(uuid())
+  tenantId          String            @map("tenant_id")
+  channel           Channel
+  channelContactRef String            @map("channel_contact_ref")
+  language          String?
+  status            ConversationStatus @default(open)
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  messages Message[]
+  leads    Lead[]
+  handoffs Handoff[]
+
+  @@unique([tenantId, channel, channelContactRef])
+  @@index([tenantId])
+  @@map("conversations")
+}
+
+model Message {
+  id                String          @id @default(uuid())
+  tenantId          String          @map("tenant_id")
+  conversationId    String          @map("conversation_id")
+  direction         MessageDirection
+  channel           Channel
+  // Provider message id — the dedupe key (see @@unique below).
+  providerMessageId String?         @map("provider_message_id")
+  language          String?
+  sentiment         String?
+  body              String?
+  // Reference (URI/id) of the untouched raw payload stored outside the DB.
+  rawPayloadRef     String?         @map("raw_payload_ref")
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  // Inbound dedupe: one provider message id can never create two messages.
+  @@unique([providerMessageId])
+  @@index([tenantId, conversationId])
+  @@index([tenantId])
+  @@map("messages")
+}
+
+model Lead {
+  id               String      @id @default(uuid())
+  tenantId         String      @map("tenant_id")
+  conversationId   String?     @map("conversation_id")
+  intent           LeadIntent?
+  budgetMin        Decimal?    @map("budget_min") @db.Decimal(14, 2)
+  budgetMax        Decimal?    @map("budget_max") @db.Decimal(14, 2)
+  currency         String      @default("AED")
+  area             String?
+  bedrooms         Int?
+  propertyType     String?     @map("property_type")
+  timeline         String?
+  isInvestor       Boolean?    @map("is_investor")
+  name             String?
+  phone            String?
+  status           LeadStatus  @default(cold)
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  handoffs     Handoff[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@map("leads")
+}
+
+model Handoff {
+  id             String        @id @default(uuid())
+  tenantId       String        @map("tenant_id")
+  conversationId String        @map("conversation_id")
+  leadId         String?       @map("lead_id")
+  reason         HandoffReason
+  status         HandoffStatus @default(open)
+  context        Json?
+  notifiedAt     DateTime?     @map("notified_at")
+  resolvedAt     DateTime?     @map("resolved_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@index([tenantId])
+  @@map("handoffs")
+}
+
+model UsageLog {
+  id           String    @id @default(uuid())
+  tenantId     String    @map("tenant_id")
+  kind         UsageKind
+  tokensIn     Int?      @map("tokens_in")
+  tokensOut    Int?      @map("tokens_out")
+  model        String?
+  costEstimate Decimal?  @map("cost_estimate") @db.Decimal(12, 6)
+  conversationId String? @map("conversation_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId])
+  @@map("usage_logs")
+}
