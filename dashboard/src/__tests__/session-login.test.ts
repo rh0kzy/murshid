@@ -23,8 +23,9 @@ vi.mock('@/lib/env', () => ({ getEnv: () => env }));
 // mock bcrypt compare
 vi.mock('bcryptjs', () => ({ default: { compare: vi.fn(async (pw: string, hash: string) => pw === 'correct' && hash === 'HASH') } }));
 
-// simple in-memory rate limit reset by reloading module per test is hard; we test outcomes
-vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn(() => ({ ok: true, retryAfterMs: 0 })) }));
+// M3: limiter is now async and Redis-backed; unit tests inject a fake Redis
+// in redis-rate-limit.test.ts, this suite only checks auth outcomes.
+vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: vi.fn(async () => ({ ok: true, retryAfterMs: 0 })) }));
 
 describe('login and session handling', () => {
   beforeEach(() => { cookieStore.clear(); env.OPERATOR_PASSWORD_HASH = 'HASH'; });
@@ -56,7 +57,7 @@ describe('login and session handling', () => {
 
   it('rate limits login attempts', async () => {
     const rl = await import('@/lib/rate-limit');
-    (rl.checkRateLimit as any).mockReturnValueOnce({ ok: false, retryAfterMs: 1000 });
+    (rl.checkRateLimit as any).mockResolvedValueOnce({ ok: false, retryAfterMs: 1000 });
     const { verifyOperatorCredentials } = await import('@/lib/auth');
     await expect(verifyOperatorCredentials('admin', 'correct')).resolves.toBe('rate_limited');
   });

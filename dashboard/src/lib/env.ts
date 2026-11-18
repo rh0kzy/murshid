@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 const schema = z.object({
   BACKEND_URL: z.string().url(),
+  REDIS_URL: z.string().min(1),
   ADMIN_API_KEY: z.string().min(1),
   SESSION_SECRET: z.string().min(32),
   OPERATOR_USERNAME: z.string().min(1),
@@ -16,6 +17,7 @@ export function getEnv() {
   if (cached) return cached;
   const parsed = schema.safeParse({
     BACKEND_URL: process.env.BACKEND_URL,
+    REDIS_URL: process.env.REDIS_URL,
     ADMIN_API_KEY: process.env.ADMIN_API_KEY,
     SESSION_SECRET: process.env.SESSION_SECRET,
     OPERATOR_USERNAME: process.env.OPERATOR_USERNAME,
