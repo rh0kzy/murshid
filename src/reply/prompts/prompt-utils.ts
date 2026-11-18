@@ -20,9 +20,9 @@ export function sanitizeUntrustedText(text: string, maxChars = 4_000): string {
     .slice(0, maxChars);
 }
 
-export function wrapUntrusted(text: string, label: string, nonce: string): string {
+export function wrapUntrusted(text: string, label: string, nonce: string, maxChars = 4_000): string {
   const tag = `${label}_${nonce}`;
-  return `<<<${tag}>>>\n${sanitizeUntrustedText(text)}\n<<<END_${tag}>>>`;
+  return `<<<${tag}>>>\n${sanitizeUntrustedText(text, maxChars)}\n<<<END_${tag}>>>`;
 }
 
 /** Compact, bounded JSON for prompts (never log the result). */
