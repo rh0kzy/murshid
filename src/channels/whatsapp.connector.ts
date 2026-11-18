@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { logger } from '../common/logger';
+import { safeEqualSecret } from '../common/auth/admin-api-key.guard';
 import { maskPhoneNumber, safeMessageRef } from '../common/pii';
 import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
@@ -39,9 +40,9 @@ export class WhatsAppConnector implements ChannelConnector {
     // The challenge must be echoed back exactly as received (plain text).
     if (
       query['hub.mode'] === 'subscribe' &&
-      query['hub.verify_token'] &&
-      this.env.WHATSAPP_VERIFY_TOKEN &&
-      query['hub.verify_token'] === this.env.WHATSAPP_VERIFY_TOKEN
+      Boolean(query['hub.verify_token']) &&
+      Boolean(this.env.WHATSAPP_VERIFY_TOKEN) &&
+      safeEqualSecret(query['hub.verify_token'] ?? '', this.env.WHATSAPP_VERIFY_TOKEN ?? '')
     ) {
       return { ok: true, challenge: query['hub.challenge'] };
     }

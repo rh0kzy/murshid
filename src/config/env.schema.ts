@@ -9,6 +9,17 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
+  // L1: how many proxies/tunnels sit in front of the webhook. 'loopback' is
+  // safe locally; use a hop count (e.g. '1'), 'false', or an IP/CIDR behind a
+  // real reverse proxy so req.ip is the customer's address.
+  TRUST_PROXY: z.string().default('loopback').transform(parseTrustProxy),
+
+  // Webhook hardening (M1): explicit parser limit and Redis-backed throttles.
+  WEBHOOK_MAX_BODY_BYTES: z.coerce.number().int().positive().max(2_097_152).default(262_144),
+  WEBHOOK_RATE_LIMIT_PER_SOURCE: z.coerce.number().int().positive().default(120),
+  WEBHOOK_RATE_LIMIT_PER_TENANT: z.coerce.number().int().positive().default(120),
+  WEBHOOK_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+
   DATABASE_URL: z.preprocess(
     (value) => (value === undefined ? '' : value),
     z.string().min(1, 'DATABASE_URL is required (postgresql://user:pass@host:5432/db)'),
@@ -77,6 +88,11 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
   if (env.NODE_ENV === 'production' && !env.WHATSAPP_APP_SECRET) {
     throw new Error('WHATSAPP_APP_SECRET is required when NODE_ENV=production (webhook signature verification)');
   }
+  if (env.NODE_ENV === 'production' && !env.WHATSAPP_VERIFY_TOKEN) {
+    throw new Error(
+      'WHATSAPP_VERIFY_TOKEN is required when NODE_ENV=production (webhook GET handshake)',
+    );
+  }
   if (env.NODE_ENV === 'production' && !env.ADMIN_API_KEY) {
     throw new Error(
       'ADMIN_API_KEY is required when NODE_ENV=production (admin route authentication, min 32 chars)',
@@ -86,6 +102,14 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
     throw new Error('ENCRYPTION_KEY must decode to exactly 32 bytes (openssl rand -hex 32)');
   }
   return env;
+}
+
+function parseTrustProxy(value: string): boolean | number | string {
+  const v = value.trim();
+  if (v === 'false' || v === '0') return false;
+  if (v === 'true') return true;
+  if (/^\d+$/.test(v)) return Number(v);
+  return v; // 'loopback', 'linklocal', 'uniquelocal', or an IP/CIDR list
 }
 
 /** Accepts hex (64 chars) or base64; returns the raw 32-byte key. */

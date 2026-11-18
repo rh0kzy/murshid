@@ -18,6 +18,8 @@ import { UsageController } from '../../src/usage/usage.controller';
 import { UsageService } from '../../src/usage/usage.service';
 import { WebhooksController } from '../../src/webhooks/webhooks.controller';
 import { WhatsappSignatureService } from '../../src/webhooks/whatsapp-signature.service';
+// M1: the webhook controller now depends on the Redis-backed limiter.
+import { WebhookRateLimitService } from '../../src/webhooks/webhook-rate-limit.service';
 import { LeadsController } from '../../src/leads/leads.controller';
 import { LeadsService } from '../../src/leads/leads.service';
 import { HandoffController } from '../../src/handoff/handoff.controller';
@@ -58,7 +60,16 @@ describe('admin route authentication', () => {
       ],
       providers: [
         { provide: APP_GUARD, useClass: AdminApiKeyGuard },
-        { provide: ENV, useValue: { ADMIN_API_KEY: ADMIN_KEY } },
+        {
+          provide: ENV,
+          useValue: {
+            ADMIN_API_KEY: ADMIN_KEY,
+            WEBHOOK_MAX_BODY_BYTES: 262_144,
+            WEBHOOK_RATE_LIMIT_PER_SOURCE: 120,
+            WEBHOOK_RATE_LIMIT_PER_TENANT: 120,
+            WEBHOOK_RATE_LIMIT_WINDOW_MS: 60_000,
+          },
+        },
         {
           provide: PrismaService,
           useValue: { $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]) },
@@ -69,6 +80,12 @@ describe('admin route authentication', () => {
         {
           provide: WhatsappSignatureService,
           useValue: { verify: () => true, isConfigured: true },
+        },
+        // M1: limiter always allows in this auth-contract test; behaviour is
+        // covered by webhook-limits.spec.ts.
+        {
+          provide: WebhookRateLimitService,
+          useValue: { check: jest.fn().mockResolvedValue({ ok: true, retryAfterMs: 0 }) },
         },
         { provide: ListingsService, useValue: { list: jest.fn().mockResolvedValue([]) } },
         {

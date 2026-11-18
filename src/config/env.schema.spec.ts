@@ -36,6 +36,8 @@ describe('env schema validation', () => {
       ...validEnv,
       NODE_ENV: 'production',
       WHATSAPP_APP_SECRET: 'sig-secret',
+      // L1: verify token is now required in production.
+      WHATSAPP_VERIFY_TOKEN: 'verify-token',
       ADMIN_API_KEY: 'k'.repeat(32),
     };
     expect(() => parseEnv({ ...prodBase })).toThrow(
@@ -55,6 +57,8 @@ describe('env schema validation', () => {
       NODE_ENV: 'production',
       MISTRAL_API_KEY: 'test-key',
       WHATSAPP_APP_SECRET: 'sig-secret',
+      // L1: required in production; included so this test targets the key length.
+      WHATSAPP_VERIFY_TOKEN: 'verify-token',
     };
     expect(() => parseEnv(prodBase)).toThrow(
       /ADMIN_API_KEY is required when NODE_ENV=production/,

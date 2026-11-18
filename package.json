@@ -43,6 +43,7 @@
     "@nestjs/platform-express": "^11.1.9",
     "@prisma/client": "^6.19.0",
     "bullmq": "^5.65.1",
+    "express": "^5.3.0",
     "ioredis": "^5.8.2",
     "nodemailer": "10.6.0",
     "pino": "^9.14.0",
