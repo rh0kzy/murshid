@@ -18,6 +18,8 @@ import type { WebhookEnvelopeJob } from './webhook-envelope.job';
 import { INBOUND_QUEUE, REDIS_CONNECTION } from './inbound-queue.producer';
 import { DEFAULT_REPLY_CONFIG } from '../reply/reply.config';
 import { ReplyTurnProducer } from './reply-turn.producer';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
+import { closeWorkerGracefully } from '../common/queue-reliability';
 
 /**
  * Consumer for the `inbound` queue. Per webhook envelope:
@@ -45,6 +47,7 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly usage: UsageService,
     private readonly turns: ReplyTurnProducer,
     private readonly prisma: PrismaService,
+    private readonly deadLetter?: DeadLetterQueueService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -80,6 +83,7 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
         jobId: job?.id,
         error: error.message,
       });
+      if (job) void this.deadLetter?.record(INBOUND_QUEUE, job as never, error);
     });
     this.worker.on('completed', (job) => {
       logger.debug({ msg: 'inbound job completed', jobId: job.id });
@@ -254,7 +258,7 @@ export class InboundQueueConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (this.worker) await closeWorkerGracefully(this.worker);
     await this.queueEvents?.close();
     await this.workerConnection?.quit();
   }

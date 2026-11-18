@@ -10,6 +10,9 @@ import { isInQuietHours, resolveAlertConfig } from '../alerts/alert.config';
 import { REDIS_CONNECTION } from '../queue/inbound-queue.producer';
 import { NOTIFICATIONS_QUEUE, type NotificationJob } from './notification.types';
 import { NotificationDeliveryService } from './delivery/notification-delivery.service';
+import { NotificationService } from './notification.service';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
+import { closeWorkerGracefully } from '../common/queue-reliability';
 
 @Injectable()
 export class NotificationsConsumer implements OnModuleInit, OnModuleDestroy {
@@ -21,6 +24,8 @@ export class NotificationsConsumer implements OnModuleInit, OnModuleDestroy {
     @Inject(ENV) private readonly env: Env,
     private readonly prisma: PrismaService,
     private readonly delivery: NotificationDeliveryService,
+    private readonly notifications: NotificationService,
+    private readonly deadLetter: DeadLetterQueueService,
   ) { void _shared; }
 
   async onModuleInit(): Promise<void> {
@@ -36,6 +41,7 @@ export class NotificationsConsumer implements OnModuleInit, OnModuleDestroy {
     );
     this.worker.on('failed', (job, err) => {
       logger.error({ msg: 'notification job failed', jobId: job?.id, error: err.message.slice(0, 200) });
+      if (job) void this.deadLetter?.record(NOTIFICATIONS_QUEUE, job as never, err);
     });
   }
 
@@ -51,8 +57,11 @@ export class NotificationsConsumer implements OnModuleInit, OnModuleDestroy {
     const deferred = Boolean(payload['deferQuietHours']);
     const urgent = Boolean(payload['urgent']);
     if (deferred && isInQuietHours(cfg.quietHours, new Date()) && !(urgent && cfg.bypassQuietHoursForUrgent)) {
-      // Still in quiet hours: requeue with delay by throwing a retriable-like signal? Better to reschedule.
-      throw new Error('quiet_hours_deferred');
+      // M7: reschedule instead of throwing — retries must not be consumed by
+      // an expected business condition.
+      await this.notifications.reschedule(row.id, 15 * 60_000);
+      logger.info({ msg: 'notification deferred by quiet hours', notificationId: row.id });
+      return;
     }
 
     const rendered = (payload['rendered'] as Record<string, unknown> | undefined) ?? { subject: 'Alert', text: 'Alert', templateParams: [] as string[] };
@@ -86,7 +95,7 @@ export class NotificationsConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (this.worker) await closeWorkerGracefully(this.worker);
     await this.connection?.quit();
   }
 }

@@ -10,6 +10,8 @@ import { KnowledgeService } from '../knowledge/knowledge.service';
 import type { EmbeddingJobPayload } from '../knowledge/knowledge.service.interface';
 import { EMBEDDINGS_QUEUE } from './embeddings-queue.producer';
 import { REDIS_CONNECTION } from './inbound-queue.producer';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
+import { closeWorkerGracefully } from '../common/queue-reliability';
 
 /**
  * Embedding worker. Tenant-scoped correlation for every log line; failures
@@ -27,6 +29,7 @@ export class EmbeddingsQueueConsumer implements OnModuleInit, OnModuleDestroy {
     @Inject(REDIS_CONNECTION) private readonly connection: Redis,
     @Inject(ENV) private readonly env: Env,
     private readonly knowledge: KnowledgeService,
+    private readonly deadLetter?: DeadLetterQueueService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -68,11 +71,12 @@ export class EmbeddingsQueueConsumer implements OnModuleInit, OnModuleDestroy {
         kind: job?.data.kind,
         error: error.message.slice(0, 200),
       });
+      if (job) void this.deadLetter?.record(EMBEDDINGS_QUEUE, job as never, error);
     });
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (this.worker) await closeWorkerGracefully(this.worker);
     await this.queueEvents?.close();
     await this.workerConnection?.quit();
   }

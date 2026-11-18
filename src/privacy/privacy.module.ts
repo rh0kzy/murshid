@@ -5,6 +5,8 @@ import Redis from 'ioredis';
 import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
 import { REDIS_CONNECTION } from '../queue/inbound-queue.producer';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
+import { closeWorkerGracefully } from '../common/queue-reliability';
 import { PrivacyController } from './privacy.controller';
 import { PrivacyService } from './privacy.service';
 
@@ -23,6 +25,7 @@ export class PrivacyModule implements OnModuleInit, OnModuleDestroy {
     @Inject(REDIS_CONNECTION) private readonly shared: Redis,
     @Inject(ENV) private readonly env: Env,
     private readonly privacy: PrivacyService,
+    private readonly deadLetter: DeadLetterQueueService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -33,6 +36,9 @@ export class PrivacyModule implements OnModuleInit, OnModuleDestroy {
         connection: this.conn,
         prefix: `murshid:${this.env.NODE_ENV}`,
       });
+      this.worker.on('failed', (job, error) => {
+        if (job) void this.deadLetter.record(RETENTION_QUEUE, job as never, error);
+      });
       await this.queue.add('cleanup', {}, { repeat: { every: 24 * 60 * 60 * 1000 }, jobId: 'retention-daily', removeOnComplete: 10, removeOnFail: 10 });
     } catch {
       // best-effort in environments without redis
@@ -40,7 +46,7 @@ export class PrivacyModule implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (this.worker) await closeWorkerGracefully(this.worker);
     await this.queue?.close();
     await this.conn?.quit();
   }

@@ -15,6 +15,8 @@ import { TenantsService } from '../tenants/tenants.service';
 import { PipelineOrchestrator } from '../pipeline/pipeline.orchestrator';
 import type { PipelineContext } from '../pipeline/pipeline-step.interface';
 import { REDIS_CONNECTION } from './inbound-queue.producer';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
+import { closeWorkerGracefully } from '../common/queue-reliability';
 import type { ReplyTurnJob } from './reply-turn.job';
 import { REPLY_TURN_QUEUE, ReplyTurnProducer } from './reply-turn.producer';
 
@@ -48,6 +50,7 @@ export class ReplyTurnConsumer implements OnModuleInit, OnModuleDestroy {
     private readonly conversations: ConversationsService,
     private readonly pipeline: PipelineOrchestrator,
     private readonly producer: ReplyTurnProducer,
+    private readonly deadLetter?: DeadLetterQueueService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -84,6 +87,7 @@ export class ReplyTurnConsumer implements OnModuleInit, OnModuleDestroy {
         conversationId: job?.data.conversationId,
         error: error.message.slice(0, 200),
       });
+      if (job) void this.deadLetter?.record(REPLY_TURN_QUEUE, job as never, error);
     });
   }
 
@@ -243,7 +247,7 @@ export class ReplyTurnConsumer implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (this.worker) await closeWorkerGracefully(this.worker);
     await this.queueEvents?.close();
     await this.workerConnection?.quit();
   }

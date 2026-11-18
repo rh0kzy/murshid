@@ -21,6 +21,18 @@ describe('NotificationDeliveryService fallback', () => {
     expect(res.result.ok).toBe(true);
   });
 
+  it('continues to other channels when SMTP fails hard', async () => {
+    const { svc, email, log, whatsapp } = build();
+    whatsapp.send.mockResolvedValue({ ok: false, skipped: true, skipReason: 'outside_window_no_template' });
+    email.send.mockResolvedValue({ ok: false, error: 'smtp timeout' });
+    log.send.mockResolvedValue({ ok: true });
+    const res = await svc.deliver('t1', 'email', { subject: 's', text: 't', template: null });
+    expect(email.send).toHaveBeenCalled();
+    expect(log.send).toHaveBeenCalled();
+    expect(res.result.ok).toBe(true);
+    expect(res.channelUsed).toBe('log');
+  });
+
   it('uses log channel as final fallback', async () => {
     const { svc, whatsapp, email, log } = build();
     whatsapp.send.mockResolvedValue({ ok: false, skipped: true, skipReason: 'no_agent_whatsapp_number' });

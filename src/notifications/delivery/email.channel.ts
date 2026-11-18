@@ -26,6 +26,10 @@ export class EmailDeliveryChannel {
         port,
         secure: String(process.env['SMTP_SECURE'] || '').toLowerCase() === 'true' || port === 465,
         auth: user ? { user, pass } : undefined,
+        // M7: never let a hung SMTP server stall a notification worker.
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
       });
       const info = await transporter.sendMail({
         from,

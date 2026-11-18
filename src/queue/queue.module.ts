@@ -1,6 +1,7 @@
 import { Global, Module, Provider } from '@nestjs/common';
 import Redis from 'ioredis';
 import { ENV } from '../config/env.token';
+import { DeadLetterQueueService } from '../common/dead-letter.service';
 import type { Env } from '../config/env.schema';
 import { InboundQueueProducer, REDIS_CONNECTION } from './inbound-queue.producer';
 import { InboundQueueConsumer } from './inbound-queue.consumer';
@@ -25,6 +26,7 @@ const redisConnectionProvider: Provider = {
   imports: [PipelineModule, ChannelsModule, ConversationsModule, UsageModule, KnowledgeModule],
   providers: [
     redisConnectionProvider,
+    DeadLetterQueueService,
     InboundQueueProducer,
     InboundQueueConsumer,
     ReplyTurnProducer,
@@ -40,6 +42,7 @@ const redisConnectionProvider: Provider = {
     EmbeddingsQueueProducer,
     EmbeddingsQueueConsumer,
     REDIS_CONNECTION,
+    DeadLetterQueueService,
   ],
 })
 export class QueueModule {}
