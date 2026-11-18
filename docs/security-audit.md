@@ -80,16 +80,24 @@ Inbound `event.senderRef` comes from Meta as digits only (e.g. `971501234567`) a
 
 ---
 
-## Backlog (medium/low — not fixed in this phase)
+## Phase 3 hardening — FIXED (2026-11-19)
 
-- **M1**: set an explicit `bodyParser` JSON/`text` limit (e.g. 256kb) on the raw webhook route and add per-IP/per-account throttling; log rejected oversized bodies without payload. Verify the current Nest default first.
-- **M2**: introduce a keyring in `EncryptedBlob` (`keyId`), derive AAD from `tenantId|channel|externalAccountRef`, accept the old format for migration, and document rotation.
-- **M3**: replace the in-memory login limiter with Redis-backed sliding-window keyed by username + IP; evict expired entries.
-- **M4**: add `Strict-Transport-Security` and a minimal CSP to `next.config.mjs`; bind dev Postgres/Redis to `127.0.0.1`.
-- **M5**: bump Prisma/deepmerge-ts when a patched release is available (dev-only path, no runtime exposure).
-- **M6**: verify URLs/phones and cross-field consistency in `verifier.ts`; add a per-tenant daily token/cost ceiling independent of reply count.
-- **M7**: add a BullMQ dead-letter queue + alert on failed jobs; replace the quiet-hours `throw` with a delayed re-enqueue; set nodemailer `connectionTimeout/greetingTimeout/socketTimeout`; add Prisma `connection_limit` to `DATABASE_URL`.
-- **L1/L2**: constant-time verify-token comparison and require `WHATSAPP_VERIFY_TOKEN` in production; add login CSRF; add `c.tenant_id` to the metrics JOIN; remove the extra `decodeURIComponent`; neutralize CSV cells starting with `= + - @` before any future export.
+| ID | Status | Fix | Commit | Regression test |
+|----|--------|-----|--------|-----------------|
+| M1 | **fixed** | Explicit `express.json/urlencoded` limit `WEBHOOK_MAX_BODY_BYTES` (default 262144) on all routes; Redis fixed-window limits per source IP and per `phone_number_id`; rejections logged with reason only, never payload. **Verified default:** `body-parser@2.4.0` `lib/utils.js:46-48` uses `102400` bytes and Nest `express-adapter.js:249-262` passes no limit — the old effective cap was 100kb. | `19cb5ec` | `src/webhooks/webhook-limits.spec.ts` (7 tests) |
+| M3 | **fixed** | Dashboard login limiter moved to Redis (`createRateLimiter` with injected client, username + forwarded IP key); fail-open on Redis outage; `REDIS_URL` required. | `2e79d0f` | `dashboard/src/__tests__/redis-rate-limit.test.ts`, `session-login.test.ts` |
+| M4 | **fixed** | HSTS (`max-age=31536000; includeSubDomains`) in `next.config.mjs`; per-request nonce CSP from middleware (`x-nonce` forwarded to Next), `script-src 'self' 'nonce-…'`, no `unsafe-inline`; dev Compose publishes Postgres/Redis/app on `127.0.0.1` only. | `39d3a1c` | `dashboard/src/__tests__/security-headers.test.ts`, `test/infrastructure/compose-binding.spec.ts` |
+| M6 | **fixed** | `ReplyConfig` gains `maxCustomerMessagesPerHour=20`, `maxLlmCallsPerDay=200`, `maxCostUsdPerDay=2`; `BudgetGuardStep` runs before the engine, sets one holding message + handoff and one day-deduped operator alert; verifier now rejects invented URLs/phones and cross-listing price mixing. | `2db4ba8` | `src/pipeline/steps/budget-guard.step.spec.ts`, `src/reply/verifier.spec.ts`, `reply.config.spec.ts`, `usage.service.spec.ts`, `conversations.service.spec.ts` |
+| M7 | **fixed** | `MAX_JOB_ATTEMPTS=3` everywhere; metadata-only DLQ on final attempt; deterministic job IDs for webhook/embedding jobs; quiet-hours deferral reschedules instead of throwing; explicit SMTP timeouts; SMTP hard failure falls through to log; workers drain in-flight jobs on shutdown. Meta (15s) and Mistral (30s) timeouts were already explicit. | `d9f7036` | `src/common/queue-reliability.spec.ts`, `src/queue/queue-idempotency.spec.ts`, `src/notifications/delivery/email.channel.spec.ts`, `notification-delivery.service.spec.ts`, `notifications.consumer.spec.ts` |
+| L1 | **fixed** | Verify token compared with `safeEqualSecret` (SHA-256 + `timingSafeEqual`) and required in production; `TRUST_PROXY` env setting (`loopback` default, hop count, `false`, or IP/CIDR) drives `app.set('trust proxy', …)`. | `19cb5ec` | `src/channels/whatsapp-verify.spec.ts`, `src/config/env.schema.spec.ts` |
+
+## Remaining backlog (intentionally untouched)
+
+- **M2**: key rotation (`keyId`) and AAD binding to tenant for encrypted credentials.
+- **M5**: `deepmerge-ts` advisory via Prisma CLI (dev-only path).
+- **L2**: login CSRF; `c.tenant_id` in the metrics JOIN; remove the extra `decodeURIComponent`; CSV formula neutralization before any export.
+
+Phase 3 verification: backend lint/build clean, **45 suites / 365 tests pass**; dashboard lint/build clean, **7 files / 22 tests pass**; `docker compose --profile dev up -d --build` → postgres, redis and app all healthy, `/healthz/ready` 200, all three ports bound to `127.0.0.1`.
 
 ## Production-readiness checklist (all must be done before real client data)
 
