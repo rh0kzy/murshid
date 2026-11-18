@@ -8,6 +8,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { ReplyModule } from '../reply/reply.module';
 import { UsageModule } from '../usage/usage.module';
 import { PipelineOrchestrator } from './pipeline.orchestrator';
+import { BudgetGuardStep } from './steps/budget-guard.step';
 import { DedupeStep } from './steps/dedupe.step';
 import { ReplyEngineStep } from './steps/reply-engine.step';
 import { ReplyOrHandoffStep } from './steps/reply-or-handoff.step';
@@ -28,6 +29,7 @@ import { StateGuardStep } from './steps/state-guard.step';
     PipelineOrchestrator,
     DedupeStep,
     StateGuardStep,
+    BudgetGuardStep,
     ReplyEngineStep,
     ReplyOrHandoffStep,
   ],

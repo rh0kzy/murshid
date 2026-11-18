@@ -33,6 +33,25 @@ export class UsageService implements UsageServiceInterface {
     }
   }
 
+  /** M6: today's LLM call count and estimated spend, tenant-scoped. */
+  async getDailyLlmUsage(tenantId: string): Promise<{ calls: number; costUsd: number }> {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const row = await this.prisma.usageLog.aggregate({
+      where: {
+        tenantId,
+        kind: { in: ['llm_completion', 'llm_embedding'] },
+        createdAt: { gte: startOfDay },
+      },
+      _count: { _all: true },
+      _sum: { costEstimate: true },
+    });
+    return {
+      calls: row._count._all,
+      costUsd: Number(row._sum.costEstimate?.toNumber?.() ?? row._sum.costEstimate ?? 0),
+    };
+  }
+
   async monthlyTotal(tenantId: string): Promise<{
     tokensIn: number;
     tokensOut: number;

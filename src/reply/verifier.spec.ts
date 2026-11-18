@@ -96,6 +96,36 @@ describe('reply verifier (no LLM call)', () => {
     expect(verifyGroundedReply('<<<CUSTOMER_TEXT_abc>>>', source).ok).toBe(false);
   });
 
+  it('rejects an invented URL', () => {
+    const result = verifyGroundedReply('See https://evil.example/phishing for details', source);
+    expect(result.violations.some((v) => v.kind === 'url')).toBe(true);
+  });
+
+  it('allows a listing portal URL that exists in retrieved data', () => {
+    const withUrl = {
+      ...source,
+      listings: [{ ...listing, listing: { ...listing.listing, portalUrl: 'https://portal.example/listing/1' } }],
+    };
+    const result = verifyGroundedReply('Details: https://portal.example/listing/1', withUrl);
+    expect(result.violations.some((v) => v.kind === 'url')).toBe(false);
+  });
+
+  it('rejects an invented phone number', () => {
+    const result = verifyGroundedReply('Call +971500001111 now', source);
+    expect(result.violations.some((v) => v.kind === 'phone')).toBe(true);
+  });
+
+  it('rejects a price taken from a different listing than the quoted reference', () => {
+    const other = {
+      ...listing,
+      listingId: 'l2',
+      reference: 'HZN-2002',
+      listing: { ...listing.listing, price: '990000.00', sizeSqft: 900 },
+    };
+    const result = verifyGroundedReply('HZN-1001 costs AED 990000', { ...source, listings: [listing, other] });
+    expect(result.violations.some((v) => v.kind === 'reference_mismatch')).toBe(true);
+  });
+
   it('accepts a reply with no numeric claims', () => {
     expect(verifyGroundedReply('I will check that with one of our advisors.', source).ok).toBe(
       true,

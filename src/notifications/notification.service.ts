@@ -12,6 +12,7 @@ import { Inject } from '@nestjs/common';
 import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
 import { REDIS_CONNECTION } from '../queue/inbound-queue.producer';
+import { MAX_JOB_ATTEMPTS } from '../common/queue-reliability';
 
 export interface TriggerDecision {
   trigger: AlertTrigger;
@@ -54,14 +55,18 @@ export class NotificationService {
     return Boolean(existing);
   }
 
-  async scheduleForContext(ctx: AlertContext): Promise<string[]> {
+  async scheduleForContext(
+    ctx: AlertContext,
+    options: { cooldownMinutes?: number } = {},
+  ): Promise<string[]> {
     try {
       const tenant = await this.prisma.tenant.findUnique({ where: { id: ctx.tenantId } });
       if (!tenant) return [];
       const alertConfig = resolveAlertConfig(tenant.alertConfig ?? tenant.escalation, tenant.timezone);
       const rendered = renderAlert(ctx);
       const dedupeKey = this.buildDedupeKey(ctx.tenantId, ctx.lead?.id, ctx.trigger, ctx.handoffReason ?? ctx.why);
-      if (await this.shouldDedupe(ctx.tenantId, dedupeKey, alertConfig.cooldownMinutes)) {
+      const cooldown = options.cooldownMinutes ?? alertConfig.cooldownMinutes;
+      if (await this.shouldDedupe(ctx.tenantId, dedupeKey, cooldown)) {
         logger.info({ msg: 'alert deduped', tenantId: ctx.tenantId, trigger: ctx.trigger });
         return [];
       }
@@ -103,7 +108,7 @@ export class NotificationService {
         if (!defer) {
           await this.queue.add('notify', { notificationId: row.id, tenantId: ctx.tenantId }, {
             jobId: `notif-${row.id}`,
-            attempts: 5,
+            attempts: MAX_JOB_ATTEMPTS,
             backoff: { type: 'exponential', delay: 5_000 },
             removeOnComplete: 500,
             removeOnFail: 1000,
@@ -115,7 +120,7 @@ export class NotificationService {
           await this.queue.add('notify', { notificationId: row.id, tenantId: ctx.tenantId }, {
             jobId: `notif-${row.id}`,
             delay: 15 * 60_000,
-            attempts: 5,
+            attempts: MAX_JOB_ATTEMPTS,
             backoff: { type: 'exponential', delay: 5_000 },
             removeOnComplete: 500,
             removeOnFail: 1000,
@@ -127,6 +132,21 @@ export class NotificationService {
       logger.error({ msg: 'alert scheduling failed (non-fatal)', reason: String((error as Error).message).slice(0, 200) });
       return [];
     }
+  }
+
+  /** M7: retry a deferred notification later without burning BullMQ attempts. */
+  async reschedule(notificationId: string, delayMs: number): Promise<void> {
+    await this.queue.add(
+      'notify',
+      { notificationId, tenantId: notificationId.split(':')[0] ?? '' },
+      {
+        jobId: `notif-${notificationId}`,
+        delay: Math.max(1_000, delayMs),
+        attempts: MAX_JOB_ATTEMPTS,
+        removeOnComplete: 500,
+        removeOnFail: 1_000,
+      },
+    );
   }
 
   async closeQueue(): Promise<void> {

@@ -51,6 +51,24 @@ describe('per-tenant reply configuration', () => {
     expect(config.handoff.onComplaint).toBe(true);
   });
 
+  it('provides safe per-tenant budget caps by default', () => {
+    const config = resolveReplyConfig({});
+    expect(config.maxCustomerMessagesPerHour).toBe(20);
+    expect(config.maxLlmCallsPerDay).toBe(200);
+    expect(config.maxCostUsdPerDay).toBe(2);
+  });
+
+  it('clamps budget caps instead of trusting tenant JSON', () => {
+    const config = resolveReplyConfig({
+      maxCustomerMessagesPerHour: 100_000,
+      maxLlmCallsPerDay: -5,
+      maxCostUsdPerDay: 'free',
+    });
+    expect(config.maxCustomerMessagesPerHour).toBe(200);
+    expect(config.maxLlmCallsPerDay).toBe(1);
+    expect(config.maxCostUsdPerDay).toBe(2);
+  });
+
   it('ranks confidence levels', () => {
     expect(confidenceRank('low')).toBeLessThan(confidenceRank('medium'));
     expect(confidenceRank('medium')).toBeLessThan(confidenceRank('high'));

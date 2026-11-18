@@ -12,6 +12,15 @@ describe('ConversationsService dashboard queries', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it('counts inbound messages scoped to tenant, conversation and time window', async () => {
+    prisma.message.count.mockResolvedValue(7);
+    const since = new Date('2026-11-19T00:00:00Z');
+    await expect(svc.countInboundSince('t1', 'c1', since)).resolves.toBe(7);
+    expect(prisma.message.count).toHaveBeenCalledWith({
+      where: { tenantId: 't1', conversationId: 'c1', direction: 'inbound', createdAt: { gte: since } },
+    });
+  });
+
   it('lists conversations scoped to tenant with filters and pagination', async () => {
     prisma.conversation.findMany.mockResolvedValue([]);
     prisma.conversation.count.mockResolvedValue(0);

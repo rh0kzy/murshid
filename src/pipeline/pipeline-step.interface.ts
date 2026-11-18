@@ -19,7 +19,8 @@ export type PreAction =
   | 'already_handed_off'
   | 'loop_limit'
   | 'media_ask'
-  | 'media_handoff';
+  | 'media_handoff'
+  | 'budget_limit';
 
 /**
  * Shared mutable context threaded through the ordered pipeline steps.
@@ -46,6 +47,8 @@ export interface PipelineContext {
 
   /** Set by the state-guard step: the reply engine must not run. */
   preAction?: PreAction;
+  /** M6: which budget cap fired (budget_limit only). */
+  budgetReason?: 'customer_messages' | 'llm_calls' | 'cost';
   /** Polite ask-to-type text for media messages (media_ask only). */
   mediaText?: string;
 

@@ -13,6 +13,19 @@ describe('UsageService.getDashboardStats', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it('reads today\'s LLM calls and cost scoped to the tenant', async () => {
+    prisma.usageLog.aggregate.mockResolvedValue({
+      _count: { _all: 12 },
+      _sum: { tokensIn: 100, tokensOut: 50, costEstimate: { toNumber: () => 0.42 } },
+    });
+    const res = await svc.getDailyLlmUsage('tenant-1');
+    expect(res).toEqual({ calls: 12, costUsd: 0.42 });
+    const where = prisma.usageLog.aggregate.mock.calls[0]![0].where;
+    expect(where.tenantId).toBe('tenant-1');
+    expect(where.kind).toEqual({ in: ['llm_completion', 'llm_embedding'] });
+    expect(where.createdAt.gte).toBeInstanceOf(Date);
+  });
+
   it('queries aggregates scoped to tenant and date range', async () => {
     prisma.usageLog.aggregate.mockResolvedValue({
       _sum: { tokensIn: 100, tokensOut: 50, costEstimate: { toNumber: () => 0.02 } },

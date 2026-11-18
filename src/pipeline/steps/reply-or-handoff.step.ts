@@ -39,6 +39,13 @@ export class ReplyOrHandoffStep implements PipelineStep {
       await this.raiseAndNotify(context, 'loop_limit');
       return;
     }
+    if (context.preAction === 'budget_limit') {
+      // The budget step already sent the single, day-deduped operator alert.
+      // Raise a handoff so the agent owns the thread, and send one holding note.
+      await this.raiseHandoff(context, 'other', `budget:${context.budgetReason ?? 'cap'}`);
+      await this.sendHolding(context);
+      return;
+    }
     if (context.preAction) return;
 
     const outcome = context.replyOutcome;

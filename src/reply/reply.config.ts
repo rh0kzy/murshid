@@ -32,6 +32,12 @@ export interface ReplyConfig {
   debounceMs: number;
   /** Abuse/loop protection. */
   maxRepliesPerHour: number;
+  /** M6 budgets: inbound customer messages per conversation per rolling hour. */
+  maxCustomerMessagesPerHour: number;
+  /** M6 budgets: LLM calls per tenant per UTC day (completions + embeddings). */
+  maxLlmCallsPerDay: number;
+  /** M6 budgets: estimated USD spend per tenant per UTC day. */
+  maxCostUsdPerDay: number;
   /** Gate on the retrieval confidence signal before generation. */
   minConfidence: ConfidenceLevel;
   /** Number of previous messages included in prompts. */
@@ -66,6 +72,9 @@ export const DEFAULT_OPT_OUT_WORDS = [
 export const DEFAULT_REPLY_CONFIG: ReplyConfig = {
   debounceMs: 3_000,
   maxRepliesPerHour: 8,
+  maxCustomerMessagesPerHour: 20,
+  maxLlmCallsPerDay: 200,
+  maxCostUsdPerDay: 2,
   minConfidence: 'medium',
   historyMessages: 10,
   maxReplyChars: 600,
@@ -152,6 +161,14 @@ export function resolveReplyConfig(raw: unknown): ReplyConfig {
   return {
     debounceMs: number('debounceMs', defaults.debounceMs, 0, 30_000),
     maxRepliesPerHour: number('maxRepliesPerHour', defaults.maxRepliesPerHour, 1, 100),
+    maxCustomerMessagesPerHour: number(
+      'maxCustomerMessagesPerHour',
+      defaults.maxCustomerMessagesPerHour,
+      1,
+      200,
+    ),
+    maxLlmCallsPerDay: number('maxLlmCallsPerDay', defaults.maxLlmCallsPerDay, 1, 10_000),
+    maxCostUsdPerDay: number('maxCostUsdPerDay', defaults.maxCostUsdPerDay, 0.01, 1_000),
     minConfidence,
     historyMessages: number('historyMessages', defaults.historyMessages, 0, 30),
     maxReplyChars: number('maxReplyChars', defaults.maxReplyChars, 80, 2_000),

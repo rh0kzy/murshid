@@ -16,7 +16,10 @@ export type VerificationViolationKind =
   | 'reference'
   | 'percent'
   | 'number'
-  | 'prompt_leak';
+  | 'prompt_leak'
+  | 'url'
+  | 'phone'
+  | 'reference_mismatch';
 
 export interface VerificationViolation {
   kind: VerificationViolationKind;
@@ -51,6 +54,7 @@ export function verifyGroundedReply(
   const facts = collectGroundingFacts(source);
   const violations: VerificationViolation[] = [];
   const seen = new Set<string>();
+  const referencedRefs = new Set<string>();
   const add = (kind: VerificationViolationKind, value: string): void => {
     const key = `${kind}:${value}`;
     if (seen.has(key)) return;
@@ -66,10 +70,32 @@ export function verifyGroundedReply(
     if (CURRENCY_CODES.has(code)) continue;
     const normalized = normalizeReference(`${code}${match[2] ?? ''}`);
     if (!facts.references.has(normalized)) add('reference', `${code}-${match[2] ?? ''}`);
+    else referencedRefs.add(normalized);
   }
   for (const match of text.matchAll(/\bref(?:erence)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9-]{2,})/gi)) {
     const normalized = normalizeReference(match[1] ?? '');
     if (normalized && !facts.references.has(normalized)) add('reference', match[1] ?? '');
+    else if (normalized) referencedRefs.add(normalized);
+  }
+
+  // M6 verifier gap: URLs and phone numbers are factual claims too.
+  for (const match of text.matchAll(/\b(?:https?:\/\/|www\.)\S+/gi)) {
+    const token = normalizeUrlToken(match[0]);
+    if (!facts.urls.has(token) && !facts.urls.has(extractHost(match[0]) ?? '')) add('url', match[0]);
+  }
+  for (const match of text.matchAll(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi)) {
+    if (!facts.urls.has(match[0].toLowerCase())) add('url', match[0]);
+  }
+  for (const match of text.matchAll(/\+\d[\d\s().-]{6,}\d/g)) {
+    const digits = match[0].replace(/\D/g, '');
+    if (digits.length >= 7 && digits.length <= 15 && !facts.numbers.has(Number(digits))) {
+      add('phone', match[0]);
+    }
+  }
+
+  const allowedForReferences = new Set<number>();
+  for (const ref of referencedRefs) {
+    for (const value of facts.perReferenceNumbers.get(ref) ?? []) allowedForReferences.add(value);
   }
 
   // Prices: number + currency/multiplier, or currency + number.
@@ -86,6 +112,9 @@ export function verifyGroundedReply(
       if (value === null) continue;
       priceMatches.add(`${value}`);
       if (!facts.numbers.has(value)) add('price', formatValue(value));
+      else if (referencedRefs.size > 0 && !allowedForReferences.has(value)) {
+        add('reference_mismatch', formatValue(value));
+      }
     }
   }
 
@@ -94,6 +123,9 @@ export function verifyGroundedReply(
     const value = parsePlainNumber(match[1]);
     if (value === null) continue;
     if (!facts.numbers.has(value)) add('size', formatValue(value));
+    else if (referencedRefs.size > 0 && !allowedForReferences.has(value)) {
+      add('reference_mismatch', formatValue(value));
+    }
   }
 
   // Bedroom counts.
@@ -128,12 +160,18 @@ export interface GroundingFacts {
   numbers: Set<number>;
   bedrooms: Set<number>;
   references: Set<string>;
+  /** Normalized portal URLs their hosts that the model may quote. */
+  urls: Set<string>;
+  /** Numbers belonging to each referenced listing (cross-listing mixing check). */
+  perReferenceNumbers: Map<string, Set<number>>;
 }
 
 export function collectGroundingFacts(source: GroundingSource): GroundingFacts {
   const numbers = new Set<number>();
   const bedrooms = new Set<number>();
   const references = new Set<string>();
+  const urls = new Set<string>();
+  const perReferenceNumbers = new Map<string, Set<number>>();
 
   for (const hit of source.listings) {
     const listing = hit.listing;
@@ -146,7 +184,18 @@ export function collectGroundingFacts(source: GroundingSource): GroundingFacts {
     collectNumbersFromText(numbers, listing.area);
     collectNumbersFromText(numbers, listing.paymentPlanNotes ?? '');
     collectNumbersFromText(numbers, hit.title);
-    references.add(normalizeReference(hit.reference));
+    const ref = normalizeReference(hit.reference);
+    references.add(ref);
+    const own = new Set<number>();
+    addNumber(own, listing.price);
+    addNumber(own, listing.sizeSqft);
+    if (listing.bedrooms !== null) addNumber(own, listing.bedrooms);
+    perReferenceNumbers.set(ref, own);
+    if (listing.portalUrl) {
+      urls.add(normalizeUrlToken(listing.portalUrl));
+      const host = extractHost(listing.portalUrl);
+      if (host) urls.add(host);
+    }
   }
   for (const faq of source.faqs) {
     collectNumbersFromText(numbers, faq.title);
@@ -154,7 +203,19 @@ export function collectGroundingFacts(source: GroundingSource): GroundingFacts {
   }
   collectNumbersFromValue(numbers, source.tenantConfig);
 
-  return { numbers, bedrooms, references };
+  return { numbers, bedrooms, references, urls, perReferenceNumbers };
+}
+
+function normalizeUrlToken(value: string): string {
+  return value.toLowerCase().replace(/\/+$/, '');
+}
+
+function extractHost(value: string): string | undefined {
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
 }
 
 function addNumber(target: Set<number>, raw: string | number | null | undefined): void {

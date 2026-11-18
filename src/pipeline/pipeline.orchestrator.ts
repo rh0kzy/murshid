@@ -3,6 +3,7 @@ import { correlation } from '../common/correlation';
 import type { PipelineContext } from './pipeline-step.interface';
 import { PipelineStep } from './pipeline-step.interface';
 import { runPipelineSteps } from './pipeline.runner';
+import { BudgetGuardStep } from './steps/budget-guard.step';
 import { DedupeStep } from './steps/dedupe.step';
 import { ReplyEngineStep } from './steps/reply-engine.step';
 import { ReplyOrHandoffStep } from './steps/reply-or-handoff.step';
@@ -24,10 +25,11 @@ export class PipelineOrchestrator {
   constructor(
     dedupe: DedupeStep,
     stateGuard: StateGuardStep,
+    budgetGuard: BudgetGuardStep,
     replyEngine: ReplyEngineStep,
     replyOrHandoff: ReplyOrHandoffStep,
   ) {
-    this.steps = [dedupe, stateGuard, replyEngine, replyOrHandoff];
+    this.steps = [dedupe, stateGuard, budgetGuard, replyEngine, replyOrHandoff];
   }
 
   process(context: PipelineContext): Promise<void> {

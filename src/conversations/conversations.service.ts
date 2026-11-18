@@ -273,6 +273,22 @@ export class ConversationsService implements ConversationsServiceInterface {
     });
   }
 
+  /** M6: inbound messages in a rolling window, used by the per-customer cap. */
+  async countInboundSince(
+    tenantId: string,
+    conversationId: string,
+    since: Date,
+  ): Promise<number> {
+    return this.prisma.message.count({
+      where: {
+        tenantId,
+        conversationId,
+        direction: 'inbound',
+        createdAt: { gte: since },
+      },
+    });
+  }
+
   async resume(tenantId: string, conversationId: string): Promise<boolean> {
     const updated = await this.prisma.conversation.updateMany({
       where: { id: conversationId, tenantId, status: 'handed_off' },
