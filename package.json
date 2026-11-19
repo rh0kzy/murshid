@@ -35,6 +35,9 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "seed": "prisma db seed",
+    "demo:load": "ts-node scripts/seed-demo.ts load",
+    "demo:reset": "ts-node scripts/seed-demo.ts reset",
+    "demo:remove": "ts-node scripts/seed-demo.ts remove",
     "scenarios:reply": "ts-node scripts/run-reply-scenarios.ts"
   },
   "dependencies": {
