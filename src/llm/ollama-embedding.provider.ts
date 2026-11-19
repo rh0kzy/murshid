@@ -46,18 +46,14 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider, OnModuleInit 
 
   async onModuleInit(): Promise<void> {
     if (this.config.enabled === false) return;
-    try {
-      await this.ensureDimension();
-      logger.info({
-        msg: 'Ollama embedding dimension verified',
-        model: this.config.model,
-        dimensions: this.config.expectedDimensions,
-      });
-    } catch (error) {
-      // Startup validation must fail loudly: a wrong model would corrupt the
-      // vector column (or silently compare incomparable vectors).
-      throw error;
-    }
+    // Startup validation fails loudly: a wrong model would corrupt the vector
+    // column (or silently compare incomparable vectors).
+    await this.ensureDimension();
+    logger.info({
+      msg: 'Ollama embedding dimension verified',
+      model: this.config.model,
+      dimensions: this.config.expectedDimensions,
+    });
   }
 
   private async ensureDimension(): Promise<void> {
