@@ -239,9 +239,13 @@ Requirements: Docker, pnpm (Node ≥ 22 — `mise.toml` pins Node 22).
 
 ```bash
 cp .env.example .env          # fill values, see table below
+pnpm install                  # host-side tools: migrate, seed, demo, tests, builds
 docker compose --profile dev up --build -d
 curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,"redis":true}}
+pnpm prisma generate          # host-side Prisma client (the container generates its own)
 ```
+
+`pnpm install` is required for any host-side `pnpm` command; without it `pnpm prisma ...` fails with `Command "prisma" not found`. The Compose app runs migrations and the base seed itself on boot; the extra commands above let you re-run them and load the demo dataset from the host.
 
 ### Useful commands
 
@@ -266,7 +270,7 @@ pnpm demo:reset    # delete demo tenant data and reload with a fresh 14-day wind
 pnpm demo:remove   # delete the demo tenant and all its data (cascade)
 ```
 
-Requires a running database (`DATABASE_URL`). First run `pnpm prisma migrate deploy && pnpm prisma db seed`. The dashboard flags the tenant with a **Demo data** badge; never present these metrics as real results.
+Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env`, database up). First run `pnpm prisma migrate deploy && pnpm prisma db seed`. The dashboard flags the tenant with a **Demo data** badge; never present these metrics as real results.
 
 - **Live demo script (exact messages, expected behaviour, credential dependencies):** [`docs/demo-script.md`](docs/demo-script.md)
 - **Recording checklist (two phones, 24-hour window, tunnel, reset, what to blur):** [`docs/demo-recording-checklist.md`](docs/demo-recording-checklist.md)
