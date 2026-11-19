@@ -72,9 +72,18 @@ export function buildFaqEmbeddingText(title: string, content: string): string {
   return joinFields(['faq', field('title', title), field('content', content)]);
 }
 
-/** sha256 of the embedding text = change marker for skip-if-unchanged logic. */
-export function contentHash(text: string): string {
-  return createHash('sha256').update(`${EMBEDDING_TEXT_VERSION}|${text}`).digest('hex');
+/**
+ * sha256 of (text version, embedding model, text) = change marker for
+ * skip-if-unchanged logic. Including the model identifier means switching the
+ * embedding model invalidates every stored vector (mixed-model vectors are
+ * never compared as if they were compatible). The model argument defaults to
+ * a sentinel so a call missed during migration still changes the hash and
+ * forces a re-embed rather than silently reusing a stale vector.
+ */
+export function contentHash(text: string, embeddingModel = 'unspecified'): string {
+  return createHash('sha256')
+    .update(`${EMBEDDING_TEXT_VERSION}|${embeddingModel}|${text}`)
+    .digest('hex');
 }
 
 /** Alias strings of one canonical area, normalized for consistent embedding. */

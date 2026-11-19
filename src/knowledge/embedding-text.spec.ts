@@ -61,4 +61,22 @@ describe('embedding text builder', () => {
       );
     });
   });
+
+  describe('embedding model versioning', () => {
+    it('includes the embedding model in the hash so a model switch forces re-embedding', () => {
+      const text = buildListingEmbeddingText(listing);
+      expect(contentHash(text, 'mistral-embed')).not.toBe(
+        contentHash(text, 'mxbai-embed-large'),
+      );
+    });
+
+    it('is stable for the same text and model', () => {
+      const text = buildFaqEmbeddingText('Commission', '2%');
+      expect(contentHash(text, 'mistral-embed')).toBe(contentHash(text, 'mistral-embed'));
+    });
+
+    it('does not collide with the legacy single-argument hash', () => {
+      expect(contentHash('same', 'mistral-embed')).not.toBe(contentHash('same'));
+    });
+  });
 });
