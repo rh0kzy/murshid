@@ -4,13 +4,20 @@ import type { Env } from '../config/env.schema';
 import { logger } from '../common/logger';
 import { estimateCostUsd } from '../llm/pricing';
 import { LlmFactory } from '../llm/llm.factory';
-import type { LlmProvider } from '../llm/llm-provider.interface';
+import { assertDataPolicyAllowed, dataPolicyForProvider } from '../llm/data-policy';
+import { structuredComplete } from '../llm/structured-output';
+import type { ChatProvider } from '../llm/llm-provider.interface';
 import { KnowledgeService } from '../knowledge/knowledge.service';
 import type { RetrievalFilters, RetrievalResult } from '../knowledge/retrieval.types';
 import { UsageService } from '../usage/usage.service';
 import { AreaResolverService } from './area-resolver.service';
 import { parseGeneration, sanitizeReply } from './generation.schema';
-import { buildGenerationPrompt, buildUnderstandingPrompt, createPromptNonce } from './prompts';
+import {
+  buildGenerationPrompt,
+  buildUnderstandingPrompt,
+  createPromptNonce,
+  strictJsonMessage,
+} from './prompts';
 import { confidenceRank, type ReplyConfig } from './reply.config';
 import type {
   ConversationEntities,
@@ -60,15 +67,64 @@ export class ReplyEngineService {
       total: 0,
     };
     const usage: LlmUsageRecord[] = [];
-    const provider = this.llmFactory.create();
     const config = input.tenant.replyConfig;
-    const model = config.model ?? this.env.MISTRAL_MODEL;
+    const chatProviderName = this.llmFactory.chatProviderName(config.chatProvider);
+    const provider = this.llmFactory.createChat(config.chatProvider);
+    const model = config.model ?? this.llmFactory.defaultChatModel(chatProviderName);
+    const reliableJsonMode = this.llmFactory.reliableJsonMode(config.chatProvider);
     const customerText = input.messages
       .map((message) => message.body)
       .filter(Boolean)
       .join('\n')
       .trim();
     const aliases = await this.safeLoadAreas(input.tenant.id);
+
+    // Data-policy guard: a may-train provider must never receive real customer
+    // messages. Blocking is explicit (handoff + clear log), never a silent skip.
+    try {
+      assertDataPolicyAllowed({
+        providerName: chatProviderName,
+        policy: dataPolicyForProvider(chatProviderName, this.env),
+        isDemoTenant: input.tenant.isDemo ?? false,
+        allowRealTenantOverride: this.env.ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS,
+      });
+    } catch (error) {
+      logger.error({
+        msg: 'LLM call blocked by data policy',
+        tenantId: input.tenant.id,
+        provider: chatProviderName,
+        reason: String((error as Error).message).slice(0, 200),
+      });
+      const blocked = this.enrich(
+        heuristicUnderstanding(
+          customerText,
+          aliases.aliases,
+          aliases.knownAreas,
+          input.tenant.languages,
+          input.conversation.summary ?? '',
+        ),
+        customerText,
+        aliases,
+        input,
+      );
+      timings.total = Date.now() - started;
+      return this.outcome(
+        {
+          action: 'handoff',
+          reason: 'other',
+          detail: 'data_policy_blocked',
+          holdingText: input.tenant.replyConfig.holdingMessageEnabled
+            ? holdingFor(input.tenant, blocked.language)
+            : undefined,
+        },
+        blocked,
+        {},
+        blocked.summary,
+        emptyRetrieval(),
+        timings,
+        usage,
+      );
+    }
 
     // ── 1. Understanding (one structured call; heuristic fallback) ─────────
     const understandingStarted = Date.now();
@@ -77,6 +133,7 @@ export class ReplyEngineService {
       customerText,
       provider,
       model,
+      reliableJsonMode,
       aliases,
       usage,
     );
@@ -193,43 +250,46 @@ export class ReplyEngineService {
 
     // ── 4. Grounded generation (one call) ───────────────────────────────────
     const generationStarted = Date.now();
-    let generated: { reply: string; grounded: boolean } | null = null;
-    try {
-      const nonce = createPromptNonce();
-      const result = await provider.complete({
-        model,
-        temperature: 0.2,
-        maxTokens: 420,
-        responseFormat: 'json',
-        messages: buildGenerationPrompt({
-          tenant: input.tenant,
-          understanding,
-          summary,
-          history: input.history,
-          customerText,
-          listings: retrieval.listings,
-          faqs: retrieval.faqs,
-          maxChars: config.maxReplyChars,
-          nonce,
-        }),
-      });
-      usage.push({
-        step: 'generation',
-        model: result.model,
-        tokensIn: result.tokensIn,
-        tokensOut: result.tokensOut,
-        costEstimate: estimateCostUsd(this.env, result.tokensIn, result.tokensOut),
-        latencyMs: Date.now() - generationStarted,
-      });
-      await this.recordUsage(input.tenant.id, usage[usage.length - 1]!, input.conversationId);
-      generated = parseGeneration(result.text);
-    } catch (error) {
-      logger.error({
-        msg: 'generation call failed',
-        tenantId: input.tenant.id,
-        reason: String((error as Error).message).slice(0, 160),
-      });
-    }
+    const nonce = createPromptNonce();
+    const generatedOutcome = await structuredComplete({
+      reliableJsonMode,
+      call: async (opts) => {
+        const started = Date.now();
+        const result = await provider.complete({
+          model,
+          temperature: 0.2,
+          maxTokens: 420,
+          responseFormat: opts.responseFormat,
+          messages: [
+            ...buildGenerationPrompt({
+              tenant: input.tenant,
+              understanding,
+              summary,
+              history: input.history,
+              customerText,
+              listings: retrieval.listings,
+              faqs: retrieval.faqs,
+              maxChars: config.maxReplyChars,
+              nonce,
+            }),
+            ...(opts.strict ? [strictJsonMessage()] : []),
+          ],
+        });
+        const record: LlmUsageRecord = {
+          step: 'generation',
+          model: result.model,
+          tokensIn: result.tokensIn,
+          tokensOut: result.tokensOut,
+          costEstimate: estimateCostUsd(this.env, result.model, result.tokensIn, result.tokensOut),
+          latencyMs: Date.now() - started,
+        };
+        usage.push(record);
+        await this.recordUsage(input.tenant.id, record, input.conversationId);
+        return result;
+      },
+      parse: parseGeneration,
+    });
+    const generated = generatedOutcome.value;
     timings.generation = Date.now() - generationStarted;
 
     if (!generated) {
@@ -313,49 +373,49 @@ export class ReplyEngineService {
   private async understand(
     input: EngineInput,
     customerText: string,
-    provider: LlmProvider,
+    provider: ChatProvider,
     model: string,
+    reliableJsonMode: boolean,
     aliases: { aliases: Array<{ alias: string; canonicalName: string }>; knownAreas: string[] },
     usage: LlmUsageRecord[],
   ): Promise<Understanding> {
     const nonce = createPromptNonce();
-    const started = Date.now();
-    try {
-      const result = await provider.complete({
-        model,
-        temperature: 0,
-        maxTokens: 650,
-        responseFormat: 'json',
-        messages: buildUnderstandingPrompt({
-          tenant: input.tenant,
-          previousSummary: input.conversation.summary ?? '',
-          previousEntities: input.conversation.entities ?? {},
-          history: input.history,
-          customerText,
-          nonce,
-        }),
-      });
-      const record: LlmUsageRecord = {
-        step: 'understanding',
-        model: result.model,
-        tokensIn: result.tokensIn,
-        tokensOut: result.tokensOut,
-        costEstimate: estimateCostUsd(this.env, result.tokensIn, result.tokensOut),
-        latencyMs: Date.now() - started,
-      };
-      usage.push(record);
-      await this.recordUsage(input.tenant.id, record, input.conversationId);
-      const parsed = parseUnderstanding(result.text);
-      if (parsed) {
-        return this.enrich(parsed, customerText, aliases, input);
-      }
-      logger.warn({ msg: 'understanding output invalid, using heuristic fallback' });
-    } catch (error) {
-      logger.warn({
-        msg: 'understanding call failed, using heuristic fallback',
-        reason: String((error as Error).message).slice(0, 160),
-      });
-    }
+    const outcome = await structuredComplete({
+      reliableJsonMode,
+      call: async (opts) => {
+        const started = Date.now();
+        const result = await provider.complete({
+          model,
+          temperature: 0,
+          maxTokens: 650,
+          responseFormat: opts.responseFormat,
+          messages: [
+            ...buildUnderstandingPrompt({
+              tenant: input.tenant,
+              previousSummary: input.conversation.summary ?? '',
+              previousEntities: input.conversation.entities ?? {},
+              history: input.history,
+              customerText,
+              nonce,
+            }),
+            ...(opts.strict ? [strictJsonMessage()] : []),
+          ],
+        });
+        const record: LlmUsageRecord = {
+          step: 'understanding',
+          model: result.model,
+          tokensIn: result.tokensIn,
+          tokensOut: result.tokensOut,
+          costEstimate: estimateCostUsd(this.env, result.model, result.tokensIn, result.tokensOut),
+          latencyMs: Date.now() - started,
+        };
+        usage.push(record);
+        await this.recordUsage(input.tenant.id, record, input.conversationId);
+        return result;
+      },
+      parse: parseUnderstanding,
+    });
+    if (outcome.value) return this.enrich(outcome.value, customerText, aliases, input);
     return this.enrich(
       heuristicUnderstanding(
         customerText,

@@ -97,7 +97,14 @@ describe('tenant isolation (integration)', () => {
 
   function knowledge(): KnowledgeService {
     const fake = new FakeEmbedder();
-    const factoryStub = { create: () => fake } as unknown as LlmFactory;
+    const factoryStub = {
+      embeddingProviderName: () => 'mistral',
+      createEmbedding: () => fake,
+      defaultEmbeddingModel: () => 'fake',
+      dataPolicyFor: () => 'private',
+      allowRealTenantData: () => false,
+      embeddingDimensions: () => 1024,
+    } as unknown as LlmFactory;
     const usageStub = { record: async () => undefined } as unknown as UsageService;
     const tenantsStub = { getTenantById: async () => null } as unknown as TenantsService;
     return new KnowledgeService(

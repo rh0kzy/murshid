@@ -196,8 +196,10 @@ model Listing {
   // Optional bilingual descriptions — included in the embedding text.
   descriptionAr       String?       @map("description_ar")
   descriptionEn       String?       @map("description_en")
-  // sha256 of the embedding text; re-embedding skipped while it matches.
+  // sha256 of (embedding text version, model id, text); change-aware re-embedding.
   contentHash         String?       @map("content_hash")
+  // Model that produced the vector — mixed-model vectors are never compared.
+  embeddingModel      String?       @map("embedding_model")
   // embedding vector(1024) added by migration 2 (pgvector); see module header.
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
@@ -447,9 +449,10 @@ model FaqChunk {
   tenantId    String   @map("tenant_id")
   language    String
   title       String
-  content     String
-  contentHash String?  @map("content_hash")
-  status      String   @default("active")
+  content       String
+  contentHash   String?  @map("content_hash")
+  embeddingModel String? @map("embedding_model")
+  status        String   @default("active")
   // embedding vector(1024) managed by raw SQL (see migration 5).
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")

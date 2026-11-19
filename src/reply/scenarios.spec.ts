@@ -54,7 +54,12 @@ function makeEngine(
     provider,
     engine: new ReplyEngineService(
       env,
-      { create: () => provider } as unknown as LlmFactory,
+      {
+        chatProviderName: () => 'mistral',
+        createChat: () => provider,
+        defaultChatModel: () => 'test-model',
+        reliableJsonMode: () => true,
+      } as unknown as LlmFactory,
       {
         retrieve: async () => scenario.retrieval,
       } as unknown as KnowledgeService,

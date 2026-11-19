@@ -11,6 +11,8 @@ export interface TenantRecord {
 
 /** Everything the reply engine needs to know about an agency. */
 export interface TenantReplySettings extends TenantRecord {
+  /** Demo tenants may use providers flagged may-train-on-prompts. Undefined = real tenant. */
+  isDemo?: boolean;
   tone: string | null;
   openingHours: unknown;
   escalation: unknown;

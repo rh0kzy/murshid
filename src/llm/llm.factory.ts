@@ -4,6 +4,7 @@ import type { Env } from '../config/env.schema';
 import { MistralProvider } from './mistral.provider';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 import { OllamaEmbeddingProvider } from './ollama-embedding.provider';
+import { dataPolicyForProvider, type DataPolicy } from './data-policy';
 import type { ChatProvider, EmbeddingProvider, LlmProvider } from './llm-provider.interface';
 
 export const OPENAI_CHAT = 'LLM_OPENAI_COMPATIBLE_CHAT';
@@ -56,6 +57,36 @@ export class LlmFactory {
       case 'ollama':
         return this.ollamaEmbedding;
     }
+  }
+
+  /** Default chat model for a provider (overridable per tenant via reply_config.model). */
+  defaultChatModel(name: ChatProviderName): string {
+    switch (name) {
+      case 'mistral':
+        return this.env.MISTRAL_MODEL;
+      case 'openai-compatible':
+        return this.env.OPENAI_COMPATIBLE_MODEL;
+      case 'ollama':
+        return this.env.OLLAMA_CHAT_MODEL;
+    }
+  }
+
+  /** Data policy of a provider, from configuration (used at both call sites). */
+  dataPolicyFor(providerName: string): DataPolicy {
+    return dataPolicyForProvider(providerName, this.env);
+  }
+
+  allowRealTenantData(): boolean {
+    return this.env.ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS;
+  }
+
+  embeddingDimensions(): number {
+    return this.env.EMBEDDING_DIMENSIONS;
+  }
+
+  /** Default embedding model for a provider (overridable per tenant). */
+  defaultEmbeddingModel(name: EmbeddingProviderName): string {
+    return name === 'ollama' ? this.env.OLLAMA_EMBEDDING_MODEL : this.env.EMBEDDING_MODEL;
   }
 
   /** True when the provider can be trusted with response_format: json_object. */

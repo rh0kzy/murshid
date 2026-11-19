@@ -44,8 +44,12 @@ export interface ReplyConfig {
   historyMessages: number;
   /** Hard cap on the generated WhatsApp text. */
   maxReplyChars: number;
-  /** Empty means "use MISTRAL_MODEL". */
+  /** Empty means "use the chat provider's default model". */
   model?: string;
+  /** Optional per-tenant provider overrides (otherwise environment defaults). */
+  chatProvider?: 'mistral' | 'openai-compatible' | 'ollama';
+  embeddingProvider?: 'mistral' | 'ollama';
+  embeddingModel?: string;
   mediaHandling: MediaHandling;
   holdingMessageEnabled: boolean;
   holdingMessages: ReplyMessages;
@@ -151,6 +155,19 @@ export function resolveReplyConfig(raw: unknown): ReplyConfig {
     input['mediaHandling'] === 'handoff' || input['mediaHandling'] === 'ask_to_type'
       ? input['mediaHandling']
       : defaults.mediaHandling;
+  const chatProviderRaw = input['chatProvider'];
+  const chatProvider =
+    chatProviderRaw === 'mistral' ||
+    chatProviderRaw === 'openai-compatible' ||
+    chatProviderRaw === 'ollama'
+      ? chatProviderRaw
+      : undefined;
+  const embeddingProviderRaw = input['embeddingProvider'];
+  const embeddingProvider =
+    embeddingProviderRaw === 'mistral' || embeddingProviderRaw === 'ollama'
+      ? embeddingProviderRaw
+      : undefined;
+  const embeddingModel = text('embeddingModel', '');
   const optOutWords = Array.isArray(input['optOutWords'])
     ? input['optOutWords'].filter((word): word is string => typeof word === 'string')
     : defaults.optOutWords;
@@ -173,6 +190,9 @@ export function resolveReplyConfig(raw: unknown): ReplyConfig {
     historyMessages: number('historyMessages', defaults.historyMessages, 0, 30),
     maxReplyChars: number('maxReplyChars', defaults.maxReplyChars, 80, 2_000),
     ...(text('model', '') ? { model: text('model', '') } : {}),
+    ...(chatProvider ? { chatProvider } : {}),
+    ...(embeddingProvider ? { embeddingProvider } : {}),
+    ...(embeddingModel ? { embeddingModel } : {}),
     mediaHandling,
     holdingMessageEnabled: bool('holdingMessageEnabled', defaults.holdingMessageEnabled),
     holdingMessages: messages('holdingMessages', defaults.holdingMessages),

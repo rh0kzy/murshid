@@ -76,8 +76,9 @@ const EnvSchema = z.object({
   // An empty table means every provider is treated as free (cost = 0).
   LLM_PRICE_TABLE_JSON: z.string().default('{}'),
   // Legacy scalar fallback when a model is absent from the price table.
-  LLM_INPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.1),
-  LLM_OUTPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.3),
+  // Zero by default so free/local providers are metered at $0 until priced.
+  LLM_INPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0),
+  LLM_OUTPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0),
 
   // Admin API key for every route except webhooks and health checks.
   // Required in production (min 32 chars). When unset in development the guard

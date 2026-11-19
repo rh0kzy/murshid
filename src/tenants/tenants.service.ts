@@ -42,18 +42,22 @@ export class TenantsService implements TenantsServiceInterface {
     id: string;
     slug: string;
     name: string;
+    isDemo: boolean;
     retrievalConfig?: unknown;
+    replyConfig?: unknown;
   } | null> {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
-      select: { id: true, slug: true, name: true, retrievalConfig: true },
+      select: { id: true, slug: true, name: true, isDemo: true, retrievalConfig: true, replyConfig: true },
     });
     if (!tenant) return null;
     return {
       id: tenant.id,
       slug: tenant.slug,
       name: tenant.name,
+      isDemo: tenant.isDemo,
       retrievalConfig: tenant.retrievalConfig ?? undefined,
+      replyConfig: tenant.replyConfig ?? undefined,
     };
   }
 
@@ -66,6 +70,7 @@ export class TenantsService implements TenantsServiceInterface {
       name: tenant.name,
       languages: (tenant.languages as string[]) ?? ['ar', 'en'],
       timezone: tenant.timezone,
+      isDemo: tenant.isDemo,
       tone: tenant.tone,
       openingHours: tenant.openingHours,
       escalation: tenant.escalation,

@@ -73,4 +73,28 @@ describe('per-tenant reply configuration', () => {
     expect(confidenceRank('low')).toBeLessThan(confidenceRank('medium'));
     expect(confidenceRank('medium')).toBeLessThan(confidenceRank('high'));
   });
+
+  it('accepts valid per-tenant provider overrides', () => {
+    const config = resolveReplyConfig({
+      chatProvider: 'openai-compatible',
+      embeddingProvider: 'ollama',
+      embeddingModel: 'mxbai-embed-large',
+      model: 'gemini-3.1-flash-lite',
+    });
+    expect(config.chatProvider).toBe('openai-compatible');
+    expect(config.embeddingProvider).toBe('ollama');
+    expect(config.embeddingModel).toBe('mxbai-embed-large');
+    expect(config.model).toBe('gemini-3.1-flash-lite');
+  });
+
+  it('drops unknown provider overrides instead of trusting tenant JSON', () => {
+    const config = resolveReplyConfig({
+      chatProvider: 'evil-provider',
+      embeddingProvider: 'mistral',
+      embeddingModel: '',
+    });
+    expect(config.chatProvider).toBeUndefined();
+    expect(config.embeddingProvider).toBe('mistral');
+    expect(config.embeddingModel).toBeUndefined();
+  });
 });

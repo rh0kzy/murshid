@@ -2,8 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { logger } from '../common/logger';
 import { PrismaService } from '../common/prisma.service';
 import { LlmFactory } from '../llm/llm.factory';
-import type { LlmProvider } from '../llm/llm-provider.interface';
+import type { EmbeddingProvider } from '../llm/llm-provider.interface';
 import { MissingApiKeyError } from '../llm/llm-provider.interface';
+import { assertDataPolicyAllowed } from '../llm/data-policy';
+import { assertEmbeddingDimension } from '../llm/embedding-dimension';
+import { resolveReplyConfig } from '../reply/reply.config';
 import { UsageService } from '../usage/usage.service';
 import { TenantsService } from '../tenants/tenants.service';
 import {
@@ -33,15 +36,32 @@ const MAX_TOP_K = 20;
 
 @Injectable()
 export class KnowledgeService implements KnowledgeServiceInterface {
-  private readonly provider: LlmProvider;
-
   constructor(
     private readonly prisma: PrismaService,
-    llmFactory: LlmFactory,
+    private readonly llmFactory: LlmFactory,
     private readonly usage: UsageService,
     private readonly tenants: TenantsService,
-  ) {
-    this.provider = llmFactory.create();
+  ) {}
+
+  /**
+   * Resolve the tenant's embedding provider/model from reply_config (or env),
+   * and enforce the data policy before any embedding content leaves the app.
+   */
+  private async embeddingTarget(
+    tenantId: string,
+  ): Promise<{ provider: EmbeddingProvider; model: string }> {
+    const tenant = await this.tenants.getTenantById(tenantId);
+    const config = resolveReplyConfig(tenant?.replyConfig);
+    const name = this.llmFactory.embeddingProviderName(config.embeddingProvider);
+    const provider = this.llmFactory.createEmbedding(name);
+    const model = config.embeddingModel ?? this.llmFactory.defaultEmbeddingModel(name);
+    assertDataPolicyAllowed({
+      providerName: provider.name,
+      policy: this.llmFactory.dataPolicyFor(provider.name),
+      isDemoTenant: tenant?.isDemo ?? false,
+      allowRealTenantOverride: this.llmFactory.allowRealTenantData(),
+    });
+    return { provider, model };
   }
 
   // ── Embedding management ────────────────────────────────────────────────
@@ -56,14 +76,18 @@ export class KnowledgeService implements KnowledgeServiceInterface {
     }
     const aliases = await this.loadAreaAliases(tenantId, listing.area);
     const text = buildListingEmbeddingText(toEmbeddingInput(listing), aliases);
-    const hash = contentHash(text);
-    if (listing.contentHash === hash) return false; // skip re-embedding unchanged content
+    const target = await this.embeddingTarget(tenantId);
+    const hash = contentHash(text, target.model);
+    // Skip only when both the content hash AND the model id still match.
+    if (listing.contentHash === hash && listing.embeddingModel === target.model) return false;
     await this.embedAndStore(text, {
       table: 'listings',
       id: listingId,
       tenantId,
       hash,
       kind: 'listing',
+      provider: target.provider,
+      model: target.model,
     });
     return true;
   }
@@ -77,29 +101,41 @@ export class KnowledgeService implements KnowledgeServiceInterface {
       return false;
     }
     const text = buildFaqEmbeddingText(chunk.title, chunk.content);
-    const hash = contentHash(text);
-    if (chunk.contentHash === hash) return false;
+    const target = await this.embeddingTarget(tenantId);
+    const hash = contentHash(text, target.model);
+    if (chunk.contentHash === hash && chunk.embeddingModel === target.model) return false;
     await this.embedAndStore(text, {
       table: 'faq_chunks',
       id: chunkId,
       tenantId,
       hash,
       kind: 'faq',
+      provider: target.provider,
+      model: target.model,
     });
     return true;
   }
 
   private async embedAndStore(
     text: string,
-    target: { table: 'listings' | 'faq_chunks'; id: string; tenantId: string; hash: string; kind: string },
+    target: {
+      table: 'listings' | 'faq_chunks';
+      id: string;
+      tenantId: string;
+      hash: string;
+      kind: string;
+      provider: EmbeddingProvider;
+      model: string;
+    },
   ): Promise<void> {
-    const embedding = await this.embedWithUsage(text, target.tenantId);
+    const embedding = await this.embedWithUsage(text, target.tenantId, target.provider, target.model);
     const vectorLiteral = toVectorLiteral(embedding);
     // Tenant-guarded UPDATE: the WHERE clause carries tenant_id at all times.
     const updated = await this.prisma.$executeRawUnsafe(
-      `UPDATE ${target.table} SET embedding = $1::vector, content_hash = $2 WHERE id = $3 AND tenant_id = $4`,
+      `UPDATE ${target.table} SET embedding = $1::vector, content_hash = $2, embedding_model = $3 WHERE id = $4 AND tenant_id = $5`,
       vectorLiteral,
       target.hash,
+      target.model,
       target.id,
       target.tenantId,
     );
@@ -109,9 +145,15 @@ export class KnowledgeService implements KnowledgeServiceInterface {
   }
 
   /** Provider call + usage logging. Throws MissingApiKeyError when unconfigured. */
-  private async embedWithUsage(text: string, tenantId: string): Promise<number[]> {
+  private async embedWithUsage(
+    text: string,
+    tenantId: string,
+    provider: EmbeddingProvider,
+    model: string,
+  ): Promise<number[]> {
     try {
-      const result = await this.provider.embedBatch({ texts: [text] });
+      const result = await provider.embedBatch({ texts: [text], model });
+      assertEmbeddingDimension(result.embeddings[0] ?? [], this.llmFactory.embeddingDimensions(), model);
       await this.usage.record(tenantId, {
         kind: 'llm_embedding',
         tokensIn: result.tokensIn,
@@ -165,7 +207,9 @@ export class KnowledgeService implements KnowledgeServiceInterface {
   async retrieve(input: RetrievalInput): Promise<RetrievalResult> {
     const topK = Math.min(input.topK ?? DEFAULT_TOP_K, MAX_TOP_K);
     try {
-      const embedding = await this.embedQuery(input);
+      const target = await this.embeddingTarget(input.tenantId);
+      await this.assertNoMixedModels(input.tenantId, target.model);
+      const embedding = await this.embedQuery(input, target);
       const [listings, faqs] = await Promise.all([
         this.searchListings(input, embedding, topK),
         this.searchFaqs(input, embedding, topK),
@@ -193,8 +237,35 @@ export class KnowledgeService implements KnowledgeServiceInterface {
     }
   }
 
-  private async embedQuery(input: RetrievalInput): Promise<number[]> {
-    const result = await this.provider.embedBatch({ texts: [normalizeForQuery(input.query)] });
+  /**
+   * Refuse to rank vectors produced by different models. If any embedded row
+   * for this tenant carries a different model id, re-embedding is required.
+   */
+  private async assertNoMixedModels(tenantId: string, model: string): Promise<void> {
+    for (const table of ['listings', 'faq_chunks']) {
+      const rows = await this.prisma.$queryRawUnsafe<Array<{ embedding_model: string | null }>>(
+        `SELECT DISTINCT embedding_model FROM ${table} WHERE tenant_id = $1 AND embedding IS NOT NULL`,
+        tenantId,
+      );
+      const foreign = rows
+        .map((row) => row.embedding_model)
+        .filter((value): value is string => Boolean(value) && value !== model);
+      if (foreign.length > 0) {
+        throw new Error(
+          `Mixed embedding models in ${table} for tenant ${tenantId}: found ${foreign.join(', ')}, expected ${model}. Re-embed this tenant before retrieval.`,
+        );
+      }
+    }
+  }
+
+  private async embedQuery(
+    input: RetrievalInput,
+    target: { provider: EmbeddingProvider; model: string },
+  ): Promise<number[]> {
+    const result = await target.provider.embedBatch({
+      texts: [normalizeForQuery(input.query)],
+      model: target.model,
+    });
     return result.embeddings[0]!;
   }
 

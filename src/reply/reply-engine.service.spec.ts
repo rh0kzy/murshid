@@ -19,6 +19,7 @@ import type { TenantReplySettings } from '../tenants/tenant.types';
 
 const env = {
   MISTRAL_MODEL: 'test-model',
+  LLM_PRICE_TABLE_JSON: '{}',
   LLM_INPUT_USD_PER_MTOK: 0.1,
   LLM_OUTPUT_USD_PER_MTOK: 0.3,
 } as Env;
@@ -188,7 +189,12 @@ function harness(
   const usage = { record: jest.fn().mockResolvedValue(undefined) };
   const engine = new ReplyEngineService(
     env,
-    { create: () => provider } as unknown as LlmFactory,
+    {
+      chatProviderName: () => 'mistral',
+      createChat: () => provider,
+      defaultChatModel: () => 'test-model',
+      reliableJsonMode: () => true,
+    } as unknown as LlmFactory,
     knowledge as unknown as KnowledgeService,
     areas as unknown as AreaResolverService,
     usage as unknown as UsageService,
@@ -365,7 +371,8 @@ describe('ReplyEngineService', () => {
         ],
       }),
     );
-    expect(provider.calls).toHaveLength(2);
+    // One understanding call + one strict-prompt retry + one generation call.
+    expect(provider.calls).toHaveLength(3);
     expect(outcome.understanding.language).toBe('en');
     expect(outcome.entities).toMatchObject({
       purpose: 'rent',
@@ -452,5 +459,54 @@ describe('ReplyEngineService', () => {
       'tenant-1',
       expect.objectContaining({ step: 'understanding' }),
     );
+  });
+
+  function guardedEngine(isDemo: boolean, override = false): { engine: ReplyEngineService; provider: FakeProvider } {
+    const provider = new FakeProvider(
+      JSON.stringify(understanding()),
+      JSON.stringify({ reply: 'HZN-1001 is available at AED 3,200,000.', grounded: true }),
+    );
+    const policyEnv = {
+      ...env,
+      OPENAI_COMPATIBLE_DATA_POLICY: 'may-train-on-prompts',
+      ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS: override,
+    } as Env;
+    const engine = new ReplyEngineService(
+      policyEnv,
+      {
+        chatProviderName: () => 'openai-compatible',
+        createChat: () => provider,
+        defaultChatModel: () => 'gemini-3.1-flash-lite',
+        reliableJsonMode: () => false,
+      } as unknown as LlmFactory,
+      { retrieve: async () => retrieval() } as unknown as KnowledgeService,
+      { load: async () => ({ aliases: [], knownAreas: [] }) } as unknown as AreaResolverService,
+      { record: async () => undefined } as unknown as UsageService,
+    );
+    return { engine, provider };
+  }
+
+  it('blocks a may-train provider for a real tenant before any provider call', async () => {
+    const { engine, provider } = guardedEngine(false);
+    const spy = jest.spyOn(provider, 'complete');
+    const outcome = await engine.compose(input({ tenant: { ...tenant(), isDemo: false } }));
+    expect(outcome.decision).toMatchObject({ action: 'handoff', detail: 'data_policy_blocked' });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('allows the demo tenant to use a may-train provider', async () => {
+    const { engine, provider } = guardedEngine(true);
+    const spy = jest.spyOn(provider, 'complete');
+    const outcome = await engine.compose(input({ tenant: { ...tenant(), isDemo: true } }));
+    expect(outcome.decision.action).toBe('send');
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it('allows a real tenant when the loud override is set', async () => {
+    const { engine, provider } = guardedEngine(false, true);
+    const spy = jest.spyOn(provider, 'complete');
+    const outcome = await engine.compose(input({ tenant: { ...tenant(), isDemo: false } }));
+    expect(spy).toHaveBeenCalled();
+    expect(outcome.decision.action).toBe('send');
   });
 });

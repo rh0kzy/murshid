@@ -25,6 +25,20 @@ export function wrapUntrusted(text: string, label: string, nonce: string, maxCha
   return `<<<${tag}>>>\n${sanitizeUntrustedText(text, maxChars)}\n<<<END_${tag}>>>`;
 }
 
+/**
+ * Strict instruction for providers without a reliable JSON mode. Appended as a
+ * final system message and combined with structuredComplete's retry, it makes
+ * malformed output rare without ever trusting the model blindly.
+ */
+export const STRICT_JSON_INSTRUCTION =
+  'OUTPUT CONTRACT: respond with ONLY one minified JSON object — no prose, no ' +
+  'code fences, no markdown, no commentary, no trailing text. The object must ' +
+  'contain all required keys with their exact names and valid types.';
+
+export function strictJsonMessage(): { role: 'system'; content: string } {
+  return { role: 'system', content: STRICT_JSON_INSTRUCTION };
+}
+
 /** Compact, bounded JSON for prompts (never log the result). */
 export function boundedJson(value: unknown, maxChars = 8_000): string {
   try {
