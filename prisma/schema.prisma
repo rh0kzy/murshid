@@ -133,6 +133,9 @@ model Tenant {
   alertConfig    Json?    @map("alert_config")
   // Retention windows for message content and leads (optional override).
   retentionConfig Json?   @map("retention_config")
+  // True only for the dedicated, clearly-labelled demo tenant. Never set on a
+  // real agency: demo data is fake and must be visibly marked as such.
+  isDemo         Boolean  @default(false) @map("is_demo")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 

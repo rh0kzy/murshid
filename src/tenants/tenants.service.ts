@@ -92,10 +92,10 @@ export class TenantsService implements TenantsServiceInterface {
     };
   }
 
-  async listTenants(): Promise<Array<{ id: string; slug: string; name: string; languages: string[]; timezone: string; createdAt: Date; updatedAt: Date }>> {
+  async listTenants(): Promise<Array<{ id: string; slug: string; name: string; languages: string[]; timezone: string; isDemo: boolean; createdAt: Date; updatedAt: Date }>> {
     const rows = await this.prisma.tenant.findMany({
       orderBy: { name: 'asc' },
-      select: { id: true, slug: true, name: true, languages: true, timezone: true, createdAt: true, updatedAt: true },
+      select: { id: true, slug: true, name: true, languages: true, timezone: true, isDemo: true, createdAt: true, updatedAt: true },
     });
     return rows.map((t) => ({
       id: t.id,
@@ -103,6 +103,7 @@ export class TenantsService implements TenantsServiceInterface {
       name: t.name,
       languages: (t.languages as string[]) ?? [],
       timezone: t.timezone,
+      isDemo: t.isDemo,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
     }));
@@ -121,6 +122,7 @@ export class TenantsService implements TenantsServiceInterface {
     replyConfig: unknown;
     alertConfig: unknown;
     retentionConfig: unknown;
+    isDemo: boolean;
     createdAt: Date;
     updatedAt: Date;
     channels: Array<{ channel: string; status: string; externalAccountRef: string; displayName: string | null }>;
@@ -143,6 +145,7 @@ export class TenantsService implements TenantsServiceInterface {
       replyConfig: tenant.replyConfig,
       alertConfig: tenant.alertConfig,
       retentionConfig: tenant.retentionConfig,
+      isDemo: tenant.isDemo,
       createdAt: tenant.createdAt,
       updatedAt: tenant.updatedAt,
       channels: tenant.channels.map((c) => ({
