@@ -28,6 +28,11 @@ import { OllamaEmbeddingProvider } from './ollama-embedding.provider';
           baseUrl: env.OPENAI_COMPATIBLE_BASE_URL,
           apiKey: env.OPENAI_COMPATIBLE_API_KEY,
           model: env.OPENAI_COMPATIBLE_MODEL,
+          retry: {
+            maxAttempts: env.LLM_HTTP_MAX_ATTEMPTS,
+            baseDelayMs: env.LLM_RETRY_BASE_DELAY_MS,
+            maxDelayMs: env.LLM_RETRY_MAX_DELAY_MS,
+          },
         }),
       inject: [ENV],
     },

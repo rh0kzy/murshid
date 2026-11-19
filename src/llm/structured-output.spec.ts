@@ -77,4 +77,66 @@ describe('structuredComplete', () => {
       expect.objectContaining({ strict: true, retry: true }),
     );
   });
+
+  it('tries a cheap repair before spending a retry', async () => {
+    const call = jest.fn(async () => ({ text: '{"reply":"hello"' }));
+    const result = await structuredComplete({
+      reliableJsonMode: false,
+      call,
+      parse: (raw) => {
+        try {
+          return JSON.parse(raw) as { reply: string };
+        } catch {
+          return null;
+        }
+      },
+      repair: (raw) => `${raw}}`,
+    });
+    expect(result).toEqual({ value: { reply: 'hello' }, attempts: 1 });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the retry when the repaired text still fails validation', async () => {
+    const call = jest
+      .fn()
+      .mockResolvedValueOnce({ text: '{"reply":' })
+      .mockResolvedValueOnce({ text: '{"reply":"ok"}' });
+    const result = await structuredComplete({
+      reliableJsonMode: false,
+      call,
+      parse: (raw) => {
+        try {
+          const parsed = JSON.parse(raw) as { reply?: string };
+          return parsed.reply ? parsed : null;
+        } catch {
+          return null;
+        }
+      },
+      repair: () => null,
+    });
+    expect(result.value).toEqual({ reply: 'ok' });
+    expect(result.attempts).toBe(2);
+  });
+
+  it('treats a native JSON schema as JSON mode and sends it on the first attempt', async () => {
+    const call = jest.fn(async () => ({ text: '{"language":"ar"}' }));
+    const schema = {
+      type: 'object',
+      properties: { language: { type: 'string' } },
+      required: ['language'],
+    };
+    const result = await structuredComplete({
+      reliableJsonMode: false,
+      jsonSchema: { name: 'understanding', schema },
+      call,
+      parse: () => ({ language: 'ar' }),
+    });
+    expect(result.attempts).toBe(1);
+    expect(call).toHaveBeenCalledWith({
+      strict: false,
+      retry: false,
+      responseFormat: 'json',
+      jsonSchema: { name: 'understanding', schema },
+    });
+  });
 });

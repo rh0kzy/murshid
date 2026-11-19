@@ -49,6 +49,28 @@ describe('OpenAiCompatibleProvider', () => {
     });
   });
 
+  it('sends a native JSON schema when the provider supports it', async () => {
+    const fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(jsonResponse({ choices: [{ message: { content: '{"ok":true}' } }], usage: {} }));
+    const schema = {
+      type: 'object',
+      properties: { language: { type: 'string' } },
+      required: ['language'],
+      additionalProperties: false,
+    };
+    await provider().complete({
+      messages: [],
+      jsonSchema: { name: 'understanding', schema },
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      response_format: {
+        type: 'json_schema',
+        json_schema: { name: 'understanding', strict: true, schema },
+      },
+    });
+  });
+
   it('honours a per-request model override (per-tenant config)', async () => {
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
       jsonResponse({ choices: [{ message: { content: 'ok' } }], usage: {} }),
@@ -75,6 +97,38 @@ describe('OpenAiCompatibleProvider', () => {
     const result = await provider().complete({ messages: [] });
     expect(result.text).toBe('ok');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts 429 rate limits for measurement without changing retry behaviour', async () => {
+    jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ error: 'slow down' }, 429, { 'retry-after': '0' }))
+      .mockResolvedValueOnce(
+        jsonResponse({ choices: [{ message: { content: 'ok' } }], usage: {} }),
+      );
+    const instance = provider();
+    await instance.complete({ messages: [] });
+    expect(instance.statsSnapshot()).toMatchObject({
+      calls: 1,
+      attempts: 2,
+      rateLimited429: 1,
+      statusCounts: { '429': 1, '200': 1 },
+    });
+  });
+
+  it('sends configurable output budget and reasoning effort', async () => {
+    const fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(jsonResponse({ choices: [{ message: { content: 'ok' } }], usage: {} }));
+    await provider().complete({
+      messages: [],
+      maxTokens: 1_200,
+      reasoningEffort: 'low',
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({
+      max_tokens: 1_200,
+      reasoning_effort: 'low',
+    });
   });
 
   it('does not retry a terminal 400 error', async () => {

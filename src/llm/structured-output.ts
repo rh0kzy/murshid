@@ -1,4 +1,5 @@
 import { logger } from '../common/logger';
+import type { LlmJsonSchema } from './llm-provider.interface';
 
 /** Minimal shape a chat call must return for structured output to be metered. */
 export interface StructuredCallResult {
@@ -15,12 +16,21 @@ export interface StructuredCallOptions {
   retry: boolean;
   /** Only set for providers with reliable JSON mode. */
   responseFormat: 'json' | undefined;
+  /** Only set for providers with native JSON-schema support. */
+  jsonSchema?: LlmJsonSchema;
 }
 
 export interface StructuredCompleteOptions<T> {
   reliableJsonMode: boolean;
+  /** Native schema to send when the provider supports it (implies JSON mode). */
+  jsonSchema?: LlmJsonSchema;
   call: (options: StructuredCallOptions) => Promise<StructuredCallResult>;
   parse: (raw: string) => T | null;
+  /**
+   * Cheap deterministic repair tried once before the retry (e.g. closing JSON
+   * truncated by an output token limit). The repaired text is still validated.
+   */
+  repair?: (raw: string) => string | null;
   log?: (warning: { msg: string; [key: string]: unknown }) => void;
 }
 
@@ -43,19 +53,39 @@ export async function structuredComplete<T>(
   for (const retry of [false, true]) {
     attempts++;
     try {
+      // A native schema also implies JSON framing: the API enforces it, so the
+      // strict text instruction is unnecessary on the first attempt.
+      const usesSchema = options.jsonSchema !== undefined;
+      const usesJson = options.reliableJsonMode || usesSchema;
       const result = await options.call({
-        strict: retry || !options.reliableJsonMode,
+        strict: retry || !usesJson,
         retry,
-        responseFormat: options.reliableJsonMode ? 'json' : undefined,
+        responseFormat: usesJson ? 'json' : undefined,
+        jsonSchema: usesSchema ? options.jsonSchema : undefined,
       });
-      const value = options.parse(result.text ?? '');
+      const raw = result.text ?? '';
+      const value = options.parse(raw);
       if (value !== null) return { value, attempts };
+      const repaired = options.repair?.(raw);
+      if (repaired && repaired !== raw) {
+        const repairedValue = options.parse(repaired);
+        if (repairedValue !== null) {
+          warn({
+            msg: 'structured output recovered by closing truncated JSON',
+            attempt: attempts,
+            model: result.model,
+            chars: raw.length,
+          });
+          return { value: repairedValue, attempts };
+        }
+      }
       warn({
         msg: retry
           ? 'structured output invalid after retry; using safe fallback'
           : 'structured output invalid; retrying with a strict prompt',
         attempt: attempts,
         model: result.model,
+        chars: raw.length,
       });
     } catch (error) {
       warn({

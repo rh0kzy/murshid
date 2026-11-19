@@ -19,3 +19,18 @@ export function maskPhoneNumber(phone: string | undefined | null): string {
 export function safeMessageRef(providerMessageId: string | undefined): string {
   return providerMessageId ? providerMessageId.slice(-12) : 'unknown';
 }
+
+// 9–15 digits, optionally separated by spaces/dots/dashes/parentheses and
+// optionally prefixed by + or 00. Short numbers (prices, references) are left
+// untouched, as are digits glued to a word (message ids, references).
+const PHONE_CANDIDATE = /(?<![\w])(?:\+|00)?\d[\d\s().-]{7,}\d(?![\w])/g;
+
+/** Mask every phone-like number inside free text (logs, raw provider bodies). */
+export function maskPhoneNumbersInText(text: string): string {
+  return text.replace(PHONE_CANDIDATE, (match) => {
+    const digits = match.replace(/\D/g, '');
+    if (digits.length < 9 || digits.length > 15) return match;
+    const international = match.trim().startsWith('+') || match.trim().startsWith('00');
+    return maskPhoneNumber(`${international ? '+' : ''}${digits}`);
+  });
+}

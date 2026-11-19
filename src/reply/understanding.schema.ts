@@ -73,6 +73,82 @@ export const UnderstandingSchema = z.object({
 
 export type UnderstandingPayload = z.infer<typeof UnderstandingSchema>;
 
+/**
+ * JSON Schema sent to providers with native structured output (verified live on
+ * Gemini's OpenAI-compatible endpoint). Required top-level keys stop the model
+ * from omitting `language`/`intent` and silently getting schema defaults.
+ */
+export const UNDERSTANDING_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    language: { type: 'string', enum: ['ar', 'en', 'fr', 'mixed', 'arabizi'] },
+    script: { type: 'string', enum: ['arabic', 'latin', 'mixed'] },
+    intent: {
+      type: 'string',
+      enum: [
+        'greeting',
+        'property_inquiry',
+        'price_question',
+        'availability',
+        'viewing_request',
+        'faq_policy',
+        'human_request',
+        'complaint',
+        'negotiation',
+        'spam',
+        'out_of_scope',
+      ],
+    },
+    sentiment: { type: 'string', enum: ['positive', 'neutral', 'negative', 'angry'] },
+    entities: {
+      type: 'object',
+      properties: {
+        // Nullable types are required here: if a field is merely optional, the
+        // model guesses (observed: purpose="rent" and budget=0 for a price
+        // question), which wrongly filters retrieval.
+        purpose: { type: ['string', 'null'], enum: ['buy', 'rent', null] },
+        budgetMin: { type: ['number', 'null'] },
+        budgetMax: { type: ['number', 'null'] },
+        currency: { type: ['string', 'null'] },
+        bedrooms: { type: ['number', 'null'] },
+        bedroomsExact: { type: 'boolean' },
+        area: { type: ['string', 'null'] },
+        propertyType: { type: ['string', 'null'] },
+      },
+      required: [
+        'purpose',
+        'budgetMin',
+        'budgetMax',
+        'currency',
+        'bedrooms',
+        'bedroomsExact',
+        'area',
+        'propertyType',
+      ],
+      additionalProperties: false,
+    },
+    summary: { type: 'string' },
+    wantsHuman: { type: 'boolean' },
+    isComplaint: { type: 'boolean' },
+    negotiation: { type: 'boolean' },
+    legalTopic: { type: 'boolean' },
+    unclear: { type: 'boolean' },
+  },
+  required: [
+    'language',
+    'script',
+    'intent',
+    'sentiment',
+    'summary',
+    'wantsHuman',
+    'isComplaint',
+    'negotiation',
+    'legalTopic',
+    'unclear',
+  ],
+  additionalProperties: false,
+};
+
 export interface ValidatedUnderstanding {
   language: DetectedLanguage;
   script: DetectedScript;

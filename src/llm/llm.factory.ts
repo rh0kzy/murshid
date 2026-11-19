@@ -91,7 +91,21 @@ export class LlmFactory {
 
   /** True when the provider can be trusted with response_format: json_object. */
   reliableJsonMode(override?: string): boolean {
-    const allowed = this.env.LLM_JSON_MODE_PROVIDERS.split(',')
+    return this.allows('LLM_JSON_MODE_PROVIDERS', override);
+  }
+
+  /**
+   * True when the provider supports response_format: json_schema. Verified
+   * against Gemini's OpenAI-compatible endpoint; opt-in per provider via env so
+   * no other backend is assumed to support it.
+   */
+  reliableJsonSchema(override?: string): boolean {
+    return this.allows('LLM_JSON_SCHEMA_PROVIDERS', override);
+  }
+
+  private allows(variable: 'LLM_JSON_MODE_PROVIDERS' | 'LLM_JSON_SCHEMA_PROVIDERS', override?: string): boolean {
+    const allowed = this.env[variable]
+      .split(',')
       .map((name) => name.trim())
       .filter(Boolean);
     return allowed.includes(this.chatProviderName(override));

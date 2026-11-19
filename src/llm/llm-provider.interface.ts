@@ -1,3 +1,5 @@
+import type { DebugCaptureContext } from './debug-capture';
+
 /**
  * LLM provider abstraction. Murshid never imports a vendor SDK outside this
  * module: swapping Mistral for OpenAI/Anthropic/local means adding one class
@@ -8,13 +10,24 @@ export interface LlmMessage {
   content: string;
 }
 
+export interface LlmJsonSchema {
+  name: string;
+  schema: Record<string, unknown>;
+}
+
 export interface LlmCompletionRequest {
   messages: LlmMessage[];
   temperature?: number;
   maxTokens?: number;
   model?: string;
-  /** Ask the provider for a JSON object response (understanding/generation). */
+  /** Ask the provider for a JSON object response (understanding). */
   responseFormat?: 'json';
+  /** Native JSON schema; only sent to providers with that capability. */
+  jsonSchema?: LlmJsonSchema;
+  /** OpenAI-compatible reasoning effort (Gemini maps it to thinking_level). */
+  reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high';
+  /** Opt-in diagnostics context; ignored by providers without capture support. */
+  debug?: DebugCaptureContext;
 }
 
 export interface LlmCompletionResult {

@@ -72,6 +72,30 @@ const EnvSchema = z.object({
   // Comma-separated provider names with a reliable JSON mode. Others use a
   // strict prompt + extract/validate + one retry (see llm/structured-output.ts).
   LLM_JSON_MODE_PROVIDERS: z.string().default('mistral'),
+  // Comma-separated provider names with native JSON-schema structured output
+  // (verified live on Gemini's OpenAI-compatible endpoint). Empty = disabled.
+  LLM_JSON_SCHEMA_PROVIDERS: z.string().default(''),
+  // Output budgets for the two LLM steps. Reasoning tokens count against these
+  // on Gemini 3.x, so the generation budget must leave room for the reply.
+  LLM_UNDERSTANDING_MAX_TOKENS: z.coerce.number().int().positive().max(8_192).default(800),
+  LLM_GENERATION_MAX_TOKENS: z.coerce.number().int().positive().max(8_192).default(1_200),
+  // OpenAI-compatible reasoning effort (Gemini maps it to thinking_level).
+  LLM_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).optional(),
+
+  // --- OpenAI-compatible HTTP retry policy (429/5xx/network) ---
+  LLM_HTTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(4),
+  LLM_RETRY_BASE_DELAY_MS: z.coerce.number().int().nonnegative().max(60_000).default(500),
+  LLM_RETRY_MAX_DELAY_MS: z.coerce.number().int().nonnegative().max(120_000).default(8_000),
+
+  // --- Opt-in raw-capture for diagnosing real provider failures ---
+  // Never active for real tenants: enforced at the capture call site.
+  LLM_DEBUG_CAPTURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  LLM_DEBUG_CAPTURE_DIR: z.string().default('.murshid-debug'),
+  LLM_DEBUG_CAPTURE_MAX_CHARS: z.coerce.number().int().positive().max(200_000).default(20_000),
+  LLM_DEBUG_RUN_ID: z.string().optional(),
   // JSON object: { "model": { "input": usdPerMillion, "output": usdPerMillion } }.
   // An empty table means every provider is treated as free (cost = 0).
   LLM_PRICE_TABLE_JSON: z.string().default('{}'),
