@@ -59,6 +59,7 @@ function makeEngine(
         createChat: () => provider,
         defaultChatModel: () => 'test-model',
         reliableJsonMode: () => true,
+        reliableJsonSchema: () => true,
       } as unknown as LlmFactory,
       {
         retrieve: async () => scenario.retrieval,

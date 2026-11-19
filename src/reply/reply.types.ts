@@ -78,6 +78,8 @@ export interface EngineInput {
   messages: EngineMessage[];
   /** Present in the live pipeline; optional in offline scenario runs. */
   conversationId?: string;
+  /** Offline evaluation only: labels capture records per scenario. */
+  observability?: { scenarioId?: string };
 }
 
 export type ReplyDecision =
@@ -116,6 +118,18 @@ export interface RetrievalSnapshot {
   faqs: FaqHit[];
 }
 
+export interface ReplyStepMetrics {
+  attempts: number;
+  /** False means the deterministic safe fallback was used. */
+  valid: boolean;
+  mode: 'json' | 'text';
+}
+
+export interface ReplyMetrics {
+  understanding: ReplyStepMetrics;
+  generation?: ReplyStepMetrics;
+}
+
 export interface ReplyOutcome {
   decision: ReplyDecision;
   understanding: Understanding;
@@ -124,6 +138,7 @@ export interface ReplyOutcome {
   retrieval: RetrievalSnapshot;
   timings: ReplyTimings;
   usage: LlmUsageRecord[];
+  metrics: ReplyMetrics;
 }
 
 /** Language used for localized holding / media messages. */

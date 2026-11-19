@@ -1,4 +1,4 @@
-import { buildGenerationPrompt } from './generation.v1';
+import { buildGenerationPrompt } from './generation.v2';
 import { buildUnderstandingPrompt } from './understanding.v1';
 
 const tenant = {

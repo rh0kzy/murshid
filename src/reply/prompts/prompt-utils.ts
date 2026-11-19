@@ -39,6 +39,17 @@ export function strictJsonMessage(): { role: 'system'; content: string } {
   return { role: 'system', content: STRICT_JSON_INSTRUCTION };
 }
 
+export const STRICT_TEXT_INSTRUCTION =
+  'OUTPUT CONTRACT: return ONLY the customer-facing WhatsApp reply as plain ' +
+  'text. No JSON, no braces, no markdown, no code fences, no labels, no ' +
+  'commentary. If the knowledge does not answer the question, return only ' +
+  'the insufficient-grounding marker.';
+
+/** Retry instruction for plain-text providers (no JSON in the generation step). */
+export function strictPlainTextMessage(): { role: 'system'; content: string } {
+  return { role: 'system', content: STRICT_TEXT_INSTRUCTION };
+}
+
 /** Compact, bounded JSON for prompts (never log the result). */
 export function boundedJson(value: unknown, maxChars = 8_000): string {
   try {

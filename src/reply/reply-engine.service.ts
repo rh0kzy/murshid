@@ -6,7 +6,9 @@ import { estimateCostUsd } from '../llm/pricing';
 import { LlmFactory } from '../llm/llm.factory';
 import { assertDataPolicyAllowed, dataPolicyForProvider } from '../llm/data-policy';
 import { structuredComplete } from '../llm/structured-output';
-import type { ChatProvider } from '../llm/llm-provider.interface';
+import { debugCaptureSettingsFromEnv, type DebugCaptureContext } from '../llm/debug-capture';
+import { repairTruncatedJson } from '../llm/json-repair';
+import type { ChatProvider, LlmJsonSchema } from '../llm/llm-provider.interface';
 import { KnowledgeService } from '../knowledge/knowledge.service';
 import type { RetrievalFilters, RetrievalResult } from '../knowledge/retrieval.types';
 import { UsageService } from '../usage/usage.service';
@@ -17,6 +19,7 @@ import {
   buildUnderstandingPrompt,
   createPromptNonce,
   strictJsonMessage,
+  strictPlainTextMessage,
 } from './prompts';
 import { confidenceRank, type ReplyConfig } from './reply.config';
 import type {
@@ -25,7 +28,9 @@ import type {
   EngineInput,
   LlmUsageRecord,
   ReplyDecision,
+  ReplyMetrics,
   ReplyOutcome,
+  ReplyStepMetrics,
   ReplyTimings,
   RetrievalSnapshot,
   Understanding,
@@ -37,7 +42,7 @@ import {
   heuristicUnderstanding,
   mergeEntities,
 } from './text-analysis';
-import { parseUnderstanding } from './understanding.schema';
+import { UNDERSTANDING_JSON_SCHEMA, parseUnderstanding } from './understanding.schema';
 import { verifyGroundedReply } from './verifier';
 import type { ValidatedUnderstanding } from './understanding.schema';
 
@@ -72,6 +77,28 @@ export class ReplyEngineService {
     const provider = this.llmFactory.createChat(config.chatProvider);
     const model = config.model ?? this.llmFactory.defaultChatModel(chatProviderName);
     const reliableJsonMode = this.llmFactory.reliableJsonMode(config.chatProvider);
+    // Native structured output stops the model from omitting required keys.
+    const understandingJsonSchema = this.llmFactory.reliableJsonSchema(config.chatProvider)
+      ? { name: 'understanding', schema: UNDERSTANDING_JSON_SCHEMA }
+      : undefined;
+    const metrics: ReplyMetrics = {
+      understanding: { attempts: 0, valid: false, mode: 'json' },
+    };
+    const captureSettings = debugCaptureSettingsFromEnv(this.env);
+    const captureFor = (
+      step: 'understanding' | 'generation',
+    ): DebugCaptureContext | undefined =>
+      captureSettings.enabled && input.tenant.isDemo
+        ? {
+            settings: captureSettings,
+            tenantId: input.tenant.id,
+            tenantSlug: input.tenant.slug,
+            isDemo: true,
+            step,
+            model,
+            scenarioId: input.observability?.scenarioId,
+          }
+        : undefined;
     const customerText = input.messages
       .map((message) => message.body)
       .filter(Boolean)
@@ -123,6 +150,7 @@ export class ReplyEngineService {
         emptyRetrieval(),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -136,6 +164,9 @@ export class ReplyEngineService {
       reliableJsonMode,
       aliases,
       usage,
+      metrics.understanding,
+      understandingJsonSchema,
+      captureFor('understanding'),
     );
     timings.understanding = Date.now() - understandingStarted;
 
@@ -162,6 +193,7 @@ export class ReplyEngineService {
         emptyRetrieval(),
         timings,
         usage,
+        metrics,
       );
     }
     if (understanding.intent === 'spam') {
@@ -174,6 +206,7 @@ export class ReplyEngineService {
         emptyRetrieval(),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -208,6 +241,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -225,6 +259,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
     if (
@@ -245,6 +280,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -252,14 +288,18 @@ export class ReplyEngineService {
     const generationStarted = Date.now();
     const nonce = createPromptNonce();
     const generatedOutcome = await structuredComplete({
-      reliableJsonMode,
+      // Generation is plain text: a customer reply is plain text, so JSON only
+      // adds failure modes (truncated/fenced JSON). JSON stays for understanding.
+      reliableJsonMode: false,
       call: async (opts) => {
         const started = Date.now();
         const result = await provider.complete({
           model,
           temperature: 0.2,
-          maxTokens: 420,
+          maxTokens: this.env.LLM_GENERATION_MAX_TOKENS,
+          reasoningEffort: this.env.LLM_REASONING_EFFORT,
           responseFormat: opts.responseFormat,
+          debug: captureFor('generation'),
           messages: [
             ...buildGenerationPrompt({
               tenant: input.tenant,
@@ -272,7 +312,7 @@ export class ReplyEngineService {
               maxChars: config.maxReplyChars,
               nonce,
             }),
-            ...(opts.strict ? [strictJsonMessage()] : []),
+            ...(opts.retry ? [strictPlainTextMessage()] : []),
           ],
         });
         const record: LlmUsageRecord = {
@@ -290,6 +330,11 @@ export class ReplyEngineService {
       parse: parseGeneration,
     });
     const generated = generatedOutcome.value;
+    metrics.generation = {
+      attempts: generatedOutcome.attempts,
+      valid: generated !== null,
+      mode: 'text',
+    };
     timings.generation = Date.now() - generationStarted;
 
     if (!generated) {
@@ -302,6 +347,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -337,6 +383,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -355,6 +402,7 @@ export class ReplyEngineService {
         snapshot(retrieval),
         timings,
         usage,
+        metrics,
       );
     }
 
@@ -367,6 +415,7 @@ export class ReplyEngineService {
       snapshot(retrieval),
       timings,
       usage,
+      metrics,
     );
   }
 
@@ -378,17 +427,25 @@ export class ReplyEngineService {
     reliableJsonMode: boolean,
     aliases: { aliases: Array<{ alias: string; canonicalName: string }>; knownAreas: string[] },
     usage: LlmUsageRecord[],
+    metrics: ReplyStepMetrics,
+    jsonSchema?: LlmJsonSchema,
+    debug?: DebugCaptureContext,
   ): Promise<Understanding> {
     const nonce = createPromptNonce();
     const outcome = await structuredComplete({
       reliableJsonMode,
+      jsonSchema,
+      repair: repairTruncatedJson,
       call: async (opts) => {
         const started = Date.now();
         const result = await provider.complete({
           model,
           temperature: 0,
-          maxTokens: 650,
+          maxTokens: this.env.LLM_UNDERSTANDING_MAX_TOKENS,
+          reasoningEffort: this.env.LLM_REASONING_EFFORT,
           responseFormat: opts.responseFormat,
+          jsonSchema: opts.jsonSchema,
+          debug,
           messages: [
             ...buildUnderstandingPrompt({
               tenant: input.tenant,
@@ -415,6 +472,8 @@ export class ReplyEngineService {
       },
       parse: parseUnderstanding,
     });
+    metrics.attempts = outcome.attempts;
+    metrics.valid = outcome.value !== null;
     if (outcome.value) return this.enrich(outcome.value, customerText, aliases, input);
     return this.enrich(
       heuristicUnderstanding(
@@ -552,8 +611,9 @@ export class ReplyEngineService {
     retrieval: RetrievalSnapshot,
     timings: ReplyTimings,
     usage: LlmUsageRecord[],
+    metrics: ReplyMetrics,
   ): ReplyOutcome {
-    return { decision, understanding, entities, summary, retrieval, timings, usage };
+    return { decision, understanding, entities, summary, retrieval, timings, usage, metrics };
   }
 }
 
