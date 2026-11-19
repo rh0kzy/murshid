@@ -1,26 +1,20 @@
 /* eslint-disable no-console */
 /**
- * Real-Mistral reply transcript.
+ * Real reply transcript against whichever providers are configured.
  *
- * Runs every scenario in `src/reply/scenarios.ts` through the REAL reply
- * engine: real Mistral understanding + generation, real embeddings/retrieval
- * from Postgres, real verifier, real per-tenant reply config. Nothing is
- * stubbed and nothing is faked.
- *
- * REQUIRES a real MISTRAL_API_KEY. Without one this script prints a clear
- * "REAL RUN WAS NOT DONE" banner and exits non-zero — it never invents a
- * transcript.
+ * Runs every scenario in `src/reply/scenarios.ts` through the REAL reply engine:
+ * real understanding + generation from the configured chat provider, real
+ * retrieval from Postgres, real verifier, real per-tenant reply config. If the
+ * provider is unreachable it exits non-zero with a clear banner — it never
+ * invents a transcript.
  *
  * Run:
- *   MISTRAL_API_KEY=... pnpm scenarios:reply            # all scenarios
- *   MISTRAL_API_KEY=... pnpm scenarios:reply -- 10      # first 10
- *   MISTRAL_API_KEY=... pnpm scenarios:reply -- arabic  # one group
+ *   pnpm scenarios:reply            # all scenarios
+ *   pnpm scenarios:reply -- 10      # first 10
+ *   pnpm scenarios:reply -- arabic  # one group
  */
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
-import { parseEnv } from '../src/config/env.schema';
-import { LlmFactory } from '../src/llm/llm.factory';
-import { MistralProvider } from '../src/llm/mistral.provider';
 import { KnowledgeService } from '../src/knowledge/knowledge.service';
 import { AreaResolverService } from '../src/reply/area-resolver.service';
 import { ReplyEngineService } from '../src/reply/reply-engine.service';
@@ -28,6 +22,7 @@ import { REPLY_SCENARIOS, type ReplyScenario } from '../src/reply/scenarios';
 import type { ReplyDecision } from '../src/reply/reply.types';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { UsageService } from '../src/usage/usage.service';
+import { assertChatReachable, buildProviders, printBanner } from './provider-setup';
 
 const SEED_TENANT_SLUG = 'horizon-realty-dubai';
 
@@ -52,18 +47,12 @@ function selectScenarios(args: string[]): ReplyScenario[] {
   return scenarios;
 }
 
-function fmt(value: number, digits = 0): string {
-  return value.toLocaleString('en-US', { maximumFractionDigits: digits });
-}
-
 function printDecision(row: Row): void {
   const decision = row.decision;
   if (decision.action === 'send') {
     console.log(`   reply      : ${decision.text}`);
   } else if (decision.action === 'handoff') {
-    console.log(
-      `   handoff    : ${decision.reason}${decision.detail ? ` (${decision.detail})` : ''}`,
-    );
+    console.log(`   handoff    : ${decision.reason}${decision.detail ? ` (${decision.detail})` : ''}`);
     if (decision.holdingText) console.log(`   holding    : ${decision.holdingText}`);
   } else {
     console.log(`   skipped    : ${decision.reason}`);
@@ -71,41 +60,21 @@ function printDecision(row: Row): void {
 }
 
 async function main(): Promise<void> {
-  const apiKey = process.env['MISTRAL_API_KEY'];
-  if (!apiKey) {
-    console.log('════════════════════════════════════════════════════════════════');
-    console.log('REAL MISTRAL RUN WAS NOT DONE: MISTRAL_API_KEY is not set.');
-    console.log('This script uses the real provider on purpose; it refuses to');
-    console.log('fake a transcript. To run it:');
-    console.log('');
-    console.log('  1. Get a key at https://console.mistral.ai');
-    console.log('  2. docker compose up -d postgres && pnpm prisma db seed');
-    console.log('  3. MISTRAL_API_KEY=... pnpm scenarios:reply');
-    console.log('════════════════════════════════════════════════════════════════');
-    process.exit(1);
-  }
+  const providers = buildProviders();
+  await assertChatReachable(providers);
+  printBanner(providers, `REAL REPLY TRANSCRIPT — tenant ${SEED_TENANT_SLUG}`);
 
-  // Full app env (DB, Redis, encryption) comes from .env; the key is forced.
-  const env = parseEnv({ ...process.env, MISTRAL_API_KEY: apiKey });
+  const { env, factory } = providers;
   const prisma = new PrismaClient();
   try {
-    const provider = new MistralProvider(env);
-    const llmFactory = { create: () => provider } as unknown as LlmFactory;
     const usage = new UsageService(prisma as never);
     const tenants = new TenantsService(prisma as never);
-    const knowledge = new KnowledgeService(
-      prisma as never,
-      llmFactory as never,
-      usage as never,
-      tenants as never,
-    );
+    const knowledge = new KnowledgeService(prisma as never, factory, usage as never, tenants as never);
     const areas = new AreaResolverService(prisma as never);
-    const engine = new ReplyEngineService(env, llmFactory, knowledge, areas, usage);
+    const engine = new ReplyEngineService(env, factory, knowledge, areas, usage);
 
     const tenantRow = await prisma.tenant.findUnique({ where: { slug: SEED_TENANT_SLUG } });
-    if (!tenantRow) {
-      throw new Error(`Seed tenant "${SEED_TENANT_SLUG}" not found. Run: pnpm prisma db seed`);
-    }
+    if (!tenantRow) throw new Error(`Seed tenant "${SEED_TENANT_SLUG}" not found. Run: pnpm prisma db seed`);
     const tenant = await tenants.getReplySettings(tenantRow.id);
     if (!tenant) throw new Error(`Tenant settings missing for ${SEED_TENANT_SLUG}`);
 
@@ -122,32 +91,20 @@ async function main(): Promise<void> {
 
     const scenarios = selectScenarios(process.argv.slice(2));
     if (scenarios.length === 0) throw new Error('No scenarios matched the filter.');
-
-    console.log('════════════════════════════════════════════════════════════════');
-    console.log(`REAL MISTRAL REPLY TRANSCRIPT — tenant ${tenant.slug}`);
-    console.log(`Model: ${tenant.replyConfig.model ?? env.MISTRAL_MODEL}`);
     console.log(
-      `Scenarios: ${scenarios.length} | config gates: minConfidence=${tenant.replyConfig.minConfidence}`,
+      `Model: ${tenant.replyConfig.model ?? providers.chatModel} | Scenarios: ${scenarios.length} | ` +
+        `gates: minConfidence=${tenant.replyConfig.minConfidence}\n`,
     );
-    console.log('════════════════════════════════════════════════════════════════\n');
 
     const rows: Row[] = [];
     for (const [index, scenario] of scenarios.entries()) {
-      process.stdout.write(
-        `[${index + 1}/${scenarios.length}] ${scenario.id} — "${scenario.text}"\n`,
-      );
+      process.stdout.write(`[${index + 1}/${scenarios.length}] ${scenario.id} — "${scenario.text}"\n`);
       const started = Date.now();
       const outcome = await engine.compose({
         tenant,
         conversation: { unclearTurns: scenario.conversationUnclearTurns ?? 0 },
         history: [],
-        messages: [
-          {
-            body: scenario.text,
-            type: 'text',
-            createdAt: new Date(),
-          },
-        ],
+        messages: [{ body: scenario.text, type: 'text', createdAt: new Date() }],
       });
       const latencyMs = Date.now() - started;
       const costUsd = outcome.usage.reduce((sum, record) => sum + record.costEstimate, 0);
@@ -190,21 +147,15 @@ async function main(): Promise<void> {
     console.log(`  latency p50 / p95 / max: ${p50} / ${p95} / ${latencies.at(-1)} ms`);
     console.log(`  total estimated cost: $${totalCost.toFixed(6)}`);
     console.log('  note: fixtures pin deterministic handoff reasons; a real model may');
-    console.log(
-      '        legitimately choose a neighbouring reason (e.g. complaint vs negative_sentiment).',
-    );
+    console.log('        legitimately choose a neighbouring reason (e.g. complaint vs negative_sentiment).');
     const mismatches = rows.filter((row) => !matched.includes(row));
     if (mismatches.length > 0) {
       console.log('\n  MISMATCHES (inspect, do not fake):');
       for (const row of mismatches) {
-        const actual =
-          row.decision.action === 'handoff'
-            ? `${row.decision.action}:${row.decision.reason}`
-            : row.decision.action;
-        const expected =
-          row.scenario.expected.action === 'handoff'
-            ? `${row.scenario.expected.action}:${row.scenario.expected.reason}`
-            : row.scenario.expected.action;
+        const actual = row.decision.action === 'handoff'
+          ? `${row.decision.action}:${row.decision.reason}` : row.decision.action;
+        const expected = row.scenario.expected.action === 'handoff'
+          ? `${row.scenario.expected.action}:${row.scenario.expected.reason}` : row.scenario.expected.action;
         console.log(`   - ${row.scenario.id}: expected ${expected}, got ${actual}`);
       }
     }
@@ -215,9 +166,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(
-    '\nReal Mistral transcript failed:',
-    error instanceof Error ? error.message : error,
-  );
+  console.error('\nReal provider transcript failed:', error instanceof Error ? error.message : error);
   process.exit(1);
 });

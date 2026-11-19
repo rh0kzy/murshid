@@ -3,13 +3,13 @@
 WhatsApp AI assistant for real estate agents — built by **Massar Agency** as a multi-tenant SaaS.
 Murshid answers property inquiries on WhatsApp (Instagram and Facebook later) in **Arabic, English and French**, qualifies buyers, and alerts the human agent when a lead is hot or when the bot is not confident.
 
-**Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection). The engine runs on Mistral behind the `LlmProvider` interface; deterministic tests cover every gate, and a real-provider transcript script exists for evidence. A **fictional, clearly-labelled demo dataset** is included for prospect recordings (see [Demo](#demo-fictional-data)). **Verified here:** migrations, seed, demo load/reset/remove, all P0 dashboard endpoints, unit/integration tests, both builds, and a clean clone. **Not verified here:** live Meta message delivery and live Mistral latency (no real credentials in this environment); no demo metric is presented as a real result.
+**Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection) with **provider-independent chat and embeddings** (Mistral, any OpenAI-compatible endpoint, local Ollama). Deterministic tests cover every gate; real-provider transcript/eval scripts exist for evidence. A **fictional, clearly-labelled demo dataset** is included for prospect recordings (see [Demo](#demo-fictional-data)). **Verified here:** migrations, seed, demo load/reset/remove, all P0 dashboard endpoints, unit/integration tests, both builds, a clean clone, and a live Gemini `gemini-3.1-flash-lite` chat call (HTTP 200 through the OpenAI-compatible endpoint). **Not verified here:** live Meta message delivery, live Ollama embeddings, and end-to-end reply latency; no demo metric is presented as a real result.
 
 ---
 
 ## Architecture overview
 
-One codebase serves many agencies (**tenants**). Each agency is configured with **data, not code**: languages, tone, opening hours, escalation rules and connected channels all live in the `tenants` / `tenant_channels` tables. The LLM (Mistral) sits behind an interface so it can be swapped without touching call sites.
+One codebase serves many agencies (**tenants**). Each agency is configured with **data, not code**: languages, tone, opening hours, escalation rules and connected channels all live in the `tenants` / `tenant_channels` tables. Chat and embedding providers sit behind separate interfaces (`ChatProvider` / `EmbeddingProvider`) so either can be swapped without touching call sites. See [LLM providers, data policy & Ollama embeddings](#llm-providers-data-policy--ollama-embeddings).
 
 ### Invariants
 
@@ -69,7 +69,7 @@ src/
   pipeline/                # dedupe + state-guard + reply-engine + reply-or-handoff
   reply/                   # understanding schema, prompts/, verifier, engine, config
   knowledge/               # listings KB: embeddings + tenant-scoped vector search
-  llm/                     # LlmProvider interface + real Mistral provider + factory
+  llm/                     # Chat/Embedding interfaces, Mistral + OpenAI-compatible + Ollama providers, factory, guards
   conversations/           # threads, messages, memory, opt-out, resume, 24h window
   leads/                   # qualification fields persisted from understanding
   handoff/                 # handoff records with reason + summary + lead fields
@@ -129,7 +129,7 @@ description_en: ... | description_ar: ...
 
 Structured fields come first (they answer most buyer questions), the canonical area name wins with all tenant aliases appended once (Arabic alias queries meet the same text), and the exact format is versioned (`EMBEDDING_TEXT_VERSION`) and hashed (`sha256`, stored as `content_hash`) — the model call is **skipped while the hash is unchanged**. FAQ chunks embed as `faq | title: ... | content: ...`.
 
-**Embeddings.** Real `mistral-embed` (1024 dims, matching the `vector(1024)` columns) through the `LlmProvider` abstraction: batched (32/request), retried with exponential backoff, `Retry-After` respected, token usage persisted in `usage_logs` per tenant. Re-embedding runs **in the BullMQ `embeddings` queue, never in the request path** (listing CRUD/import only enqueues).
+**Embeddings.** Real vectors (1024 dims, matching the `vector(1024)` columns) through the `EmbeddingProvider` abstraction — either Mistral or a local Ollama model. Batched (32/request), retried with exponential backoff, `Retry-After` respected, token usage persisted in `usage_logs` per tenant. The output dimension is checked at startup and first use against `EMBEDDING_DIMENSIONS`. The **model id is stored with every vector and included in `content_hash`**, so switching models invalidates all rows; retrieval refuses to compare mixed-model vectors. Re-embedding runs **in the BullMQ `embeddings` queue, never in the request path** (listing CRUD/import only enqueues).
 
 **Hybrid retrieval.** `KnowledgeService.retrieve({ tenantId, query, filters?, topK? })`:
 1. structured filters (purpose, price range, bedrooms, canonicalized area, property type, status=active) applied in SQL first,
@@ -150,10 +150,10 @@ Thresholds come from `tenants.retrieval_config` JSON (`{ high, low, gapMin }`) w
 
 **Failure policy.** Embedding or search failures never crash the pipeline: `retrieve` returns `{ unavailable: true }` and the pipeline's retrieval step flags the context (`retrievalUnavailable`) so the reply step can hand off to a human. Without an API key, embedding is deferred: the queue job retries, content hashes stay unchanged, so nothing re-embeds once a key appears.
 
-**Evaluation.** `scripts/evaluate-retrieval.ts` runs 37 bilingual queries (Arabic, English, mixed, Arabizi, price/area/bedroom based, FAQ questions, and out-of-scope probes) against the seed data with REAL `mistral-embed` vectors, reporting top-1/top-3 hit rates, similarity distributions for hits vs misses, out-of-scope flagging, and a recommended threshold. It refuses to run and fakes nothing without `MISTRAL_API_KEY`:
+**Evaluation.** `scripts/evaluate-retrieval.ts` runs 37 bilingual queries (Arabic, English, mixed, Arabizi, price/area/bedroom based, FAQ questions, and out-of-scope probes) against the seed data with the **configured** embedding provider, reporting top-1/top-3 hit rates, similarity distributions for hits vs misses, out-of-scope flagging, and a recommended threshold. It prints the provider/model and probes the chat provider first; if none is reachable it exits non-zero and fakes nothing:
 
 ```bash
-MISTRAL_API_KEY=... pnpm ts-node scripts/evaluate-retrieval.ts
+pnpm ts-node scripts/evaluate-retrieval.ts
 ```
 
 ### Reply engine
@@ -191,7 +191,7 @@ dedupe → state-guard → reply-engine → reply-or-handoff
 
 **Prompts** live in versioned TypeScript files under `src/reply/prompts/` (understanding, generation, prompt utils/delimiters) — never inline at call sites. Each prompt file carries its version marker, and the README documents the design rather than duplicating prompt text.
 
-**Latency and cost.** The transcript script reports p50/p95/max per reply and the engine records `latency_ms` per step in `usage_logs` (understanding/generation) plus estimated cost from `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK`. Target is under a few seconds in production. **Measured honestly:** this environment has no `MISTRAL_API_KEY`, so a real provider latency run was **not** performed. Run `pnpm scenarios:reply` with a key to produce the p50/p95 numbers; the script exits non-zero and says the real run was not done when the key is absent.
+**Latency and cost.** The transcript script reports p50/p95/max per reply, the configured provider/model, and the engine records `latency_ms` per step in `usage_logs` plus estimated cost from the **per-model `LLM_PRICE_TABLE_JSON`** (free providers default to $0). The price table is separate from the budget guard (`reply_config.maxCostUsdPerDay`), which still applies. **Measured honestly:** no end-to-end reply latency run was performed here. Run `pnpm scenarios:reply` with a reachable provider to produce p50/p95; the script exits non-zero rather than fabricating a transcript.
 
 **Tests and scenarios.** `pnpm test` covers gates, verifier wrong-price/reference, handoffs, debounce/claiming, opt-out, loop cap, injection and the admin guard, plus a 33-scenario suite across Arabic, English, mixed, Arabizi and French. The deterministic scenarios use a fake provider; they do not claim to measure model quality. The real transcript script runs the same scenarios through the real provider, real DB retrieval and real verifier:
 
@@ -252,7 +252,9 @@ pnpm prisma generate          # host-side Prisma client (the container generates
 | Command | What it does |
 |---|---|
 | `pnpm build` / `pnpm lint` / `pnpm test` | type-check + compile / ESLint / all unit + integration tests |
-| `pnpm scenarios:reply` | real-Mistral transcript over 33 scenarios (requires `MISTRAL_API_KEY`) |
+| `pnpm scenarios:reply` | real transcript over 33 scenarios using the configured chat provider (must be reachable) |
+| `pnpm reembed -- --tenant <id|slug>` | clear + re-embed one tenant via the embeddings queue (progress printed) |
+| `pnpm reembed -- --all` | clear + re-embed every tenant via the queue |
 | `pnpm ts-node scripts/replay-hot-lead-alert.ts` | local replay: simulate hot lead, print rendered alert text + notification record (DB) |
 | `pnpm prisma migrate deploy` / `pnpm prisma db seed` | migrations / idempotent demo seed |
 | `pnpm ts-node scripts/set-channel-credentials.ts ...` | store encrypted WhatsApp credentials |
@@ -268,7 +270,7 @@ For prospect recordings. All of it is **fake** and labelled as such: a dedicated
 pnpm demo:load     # idempotent: upserts knowledge, inserts activity only if missing
 pnpm demo:reset    # delete demo tenant data and reload with a fresh 14-day window
 pnpm demo:remove   # delete the demo tenant and all its data (cascade)
-pnpm demo:embed    # optional, requires MISTRAL_API_KEY: generate real embeddings for live retrieval
+pnpm demo:embed    # optional: embed demo data with the configured embedding provider
 ```
 
 Run `pnpm demo:embed` after `demo:load`/`demo:reset` before recording a **live** retrieval demo — otherwise listings and FAQs have no vectors and the bot cannot ground its replies. It is safe to re-run (unchanged content is skipped).
@@ -277,7 +279,7 @@ Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env
 
 - **Live demo script (exact messages, expected behaviour, credential dependencies):** [`docs/demo-script.md`](docs/demo-script.md)
 - **Recording checklist (two phones, 24-hour window, tunnel, reset, what to blur):** [`docs/demo-recording-checklist.md`](docs/demo-recording-checklist.md)
-- Steps that need a real `MISTRAL_API_KEY` (understanding/generation/embeddings) or real Meta credentials (webhook in/out, agent alerts) are marked in the script. Without them, use the seeded conversations and `pnpm ts-node scripts/replay-hot-lead-alert.ts` — and say so on camera.
+- Steps that need a reachable chat/embedding provider (understanding/generation/embeddings) or real Meta credentials (webhook in/out, agent alerts) are marked in the script. Without them, use the seeded conversations and `pnpm ts-node scripts/replay-hot-lead-alert.ts` — and say so on camera. Note: a `may-train-on-prompts` provider is blocked for real tenants; use the demo tenant or set a private provider.
 
 ## Environment variables
 
@@ -288,8 +290,14 @@ Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env
 | `DATABASE_URL` | **yes** | PostgreSQL connection string |
 | `REDIS_URL` | **yes** | Redis connection string |
 | `ENCRYPTION_KEY` | **yes** | AES-256 key, exactly 32 bytes: `openssl rand -hex 32` |
-| `LLM_PROVIDER` / `MISTRAL_API_KEY` / `MISTRAL_MODEL` / `EMBEDDING_MODEL` | key required in production | real chat + embedding calls; default `mistral-small-latest` |
-| `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK` | no | cost estimation only (USD per 1M tokens), never affects behavior |
+| `CHAT_PROVIDER` (`LLM_PROVIDER` legacy alias) / `EMBEDDING_PROVIDER` | no | `mistral` / `openai-compatible` / `ollama` for chat; `mistral` / `ollama` for embeddings. Selected independently. |
+| `MISTRAL_API_KEY` / `MISTRAL_MODEL` / `EMBEDDING_MODEL` | when Mistral selected | `mistral-small-latest` / `mistral-embed` |
+| `OPENAI_COMPATIBLE_BASE_URL` / `OPENAI_COMPATIBLE_API_KEY` / `OPENAI_COMPATIBLE_MODEL` | when `openai-compatible` selected | any `/v1/chat/completions` endpoint (Gemini, Groq, Cerebras, GitHub Models, OpenRouter) |
+| `OLLAMA_BASE_URL` / `OLLAMA_CHAT_MODEL` / `OLLAMA_EMBEDDING_MODEL` / `EMBEDDING_DIMENSIONS` | when Ollama selected | `http://127.0.0.1:11434`, must match `vector(1024)` |
+| `MISTRAL_DATA_POLICY` / `OPENAI_COMPATIBLE_DATA_POLICY` / `OLLAMA_DATA_POLICY` | no | `private` or `may-train-on-prompts` |
+| `ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS` | no (default `false`) | loud override; enabling it for real tenants requires a reviewed data agreement |
+| `LLM_JSON_MODE_PROVIDERS` / `LLM_PRICE_TABLE_JSON` | no | comma-separated reliable-JSON providers / per-model USD-per-1M-tokens JSON (empty = free) |
+| `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK` | no | legacy scalar price fallback (default `0` = free) |
 | `ADMIN_API_KEY` | required in production (min 32 chars) | global admin auth; unset = admin routes locked (fail closed) |
 | `WHATSAPP_VERIFY_TOKEN` | yes for webhook setup | your chosen hub token (Meta dashboard) |
 | `WHATSAPP_APP_SECRET` | required in production | Meta App Settings → Basic → App secret |
@@ -297,6 +305,148 @@ Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env
 | `GRAPH_API_BASE_URL` | no (default `graph.facebook.com`) | override to `http://localhost:4000` for the mock |
 | `MISTRAL_API_BASE_URL` | no (default `api.mistral.ai`) | override for local mocks of the embeddings API |
 | `MISTRAL_API_KEY` | required for embeddings/eval | free tier; see evaluation command below |
+
+## LLM providers, data policy & Ollama embeddings
+
+Chat and embeddings are selected **independently**. `LlmFactory.createChat()` and
+`createEmbedding()` return the configured implementation; every configured
+provider carries a data policy. A tenant can override the provider/model per
+agency in `tenants.reply_config` (`chatProvider`, `embeddingProvider`,
+`embeddingModel`, `model`). Providers use a shared HTTP layer with the same
+timeout (30s chat / 60s embed), 4-attempt exponential backoff, and `Retry-After`
+handling as the rest of the app.
+
+### Data policy (read this first)
+
+| Provider type | Default policy | Real customer data |
+|---|---|---|
+| Mistral (paid API) | `private` | Allowed |
+| Local Ollama | `private` | Allowed — prompts never leave the machine |
+| OpenAI-compatible free endpoints (Gemini free tier, Groq, Cerebras, GitHub Models, OpenRouter free, etc.) | `may-train-on-prompts` | **Blocked** for real tenants; allowed only for the demo tenant |
+
+`assertDataPolicyAllowed()` runs before every chat and embedding call. When a
+`may-train-on-prompts` provider is about to receive a real tenant's messages it
+throws, logs a clear `DATA POLICY BLOCK` error, and the pipeline hands off
+instead of sending. To override deliberately (you have verified the provider's
+data-processing terms), set:
+
+```bash
+ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS=true
+```
+
+Never commit provider keys. They belong in the local, git-ignored `.env` only.
+
+### Setup A — Gemini through the OpenAI-compatible provider (no code change)
+
+```bash
+CHAT_PROVIDER=openai-compatible
+OPENAI_COMPATIBLE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+OPENAI_COMPATIBLE_API_KEY=<your-key>
+OPENAI_COMPATIBLE_MODEL=gemini-3.1-flash-lite
+OPENAI_COMPATIBLE_DATA_POLICY=may-train-on-prompts
+EMBEDDING_PROVIDER=mistral   # or ollama (below)
+LLM_JSON_MODE_PROVIDERS=mistral   # Gemini uses strict prompt + retry instead of JSON mode
+```
+
+The same three variables work for Groq (`https://api.groq.com/openai/v1`),
+Cerebras, GitHub Models, OpenRouter and Ollama's `/v1` — only the base URL,
+key and model change. Verified here: `gemini-3.1-flash-lite` responds HTTP 200
+on both the native and OpenAI-compatible endpoints.
+
+### Setup B — local Ollama (chat + embeddings, fully private)
+
+Install Ollama (Linux):
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama serve &                              # or: systemctl enable --now ollama
+```
+
+Pull a **1024-dimensional** embedding model (the pgvector column is
+`vector(1024)`) and a chat model:
+
+```bash
+ollama pull mxbai-embed-large     # 1024 dimensions
+ollama pull llama3.2              # chat
+```
+
+Verify the embedding dimension before configuring the app:
+
+```bash
+curl http://127.0.0.1:11434/api/embed \
+  -d '{"model":"mxbai-embed-large","input":"dimension check"}' \
+  | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["embedding"][0]))'
+# must print 1024
+```
+
+Configure:
+
+```bash
+CHAT_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_CHAT_MODEL=llama3.2
+EMBEDDING_PROVIDER=ollama
+OLLAMA_EMBEDDING_MODEL=mxbai-embed-large
+EMBEDDING_DIMENSIONS=1024
+OLLAMA_DATA_POLICY=private
+```
+
+The dimension is validated at startup and on first use. A wrong-size model
+fails with a clear `EmbeddingDimensionError` naming the model, actual and
+expected dimensions — e.g. `nomic-embed-text` (768) is refused. No model name
+is hardcoded as the only option: any model returning 1024 floats works.
+
+### Setup C — Mistral (unchanged)
+
+```bash
+CHAT_PROVIDER=mistral
+EMBEDDING_PROVIDER=mistral
+MISTRAL_API_KEY=<your-key>
+MISTRAL_MODEL=mistral-small-latest
+EMBEDDING_MODEL=mistral-embed
+```
+
+### Structured output with unreliable models
+
+Gemini/free/local models often ignore `response_format`. For any provider not
+listed in `LLM_JSON_MODE_PROVIDERS`, the engine appends a strict JSON
+instruction, uses `extractJsonObject` + Zod validation, retries once with a
+stricter prompt, then falls back to the existing heuristic (understanding) or
+handoff (generation). A malformed model response never crashes the pipeline.
+
+### Re-embedding after a model switch
+
+The model id is part of `content_hash`, so changing `EMBEDDING_MODEL`,
+`OLLAMA_EMBEDDING_MODEL`, or a tenant's `embeddingModel` invalidates every
+vector. Run through the queue (never in the request path):
+
+```bash
+# one tenant (id or slug), or every tenant:
+pnpm reembed -- --tenant demo-cedar-crest-realty
+pnpm reembed -- --all
+```
+
+The command clears stale vectors/hashes, enqueues one job per listing and FAQ
+(idempotent job ids, 3 attempts, dead-letter), and prints progress. Until a
+row is re-embedded, retrieval for that tenant returns `unavailable` with a
+`Mixed embedding models ... Re-embed this tenant` reason rather than comparing
+incompatible vectors. For the demo dataset only:
+
+```bash
+pnpm demo:load && pnpm demo:embed
+```
+
+### Cost metering
+
+`LLM_PRICE_TABLE_JSON` is a per-model price table, e.g.:
+
+```bash
+LLM_PRICE_TABLE_JSON='{"mistral-small-latest":{"input":0.1,"output":0.3}}'
+```
+
+Prices are USD per 1M tokens. An empty table means free ($0) — correct for
+local Ollama and free tiers. Tokens are logged on every chat and embedding
+call; estimates feed `usage_logs` and the existing per-tenant budget guard.
 
 ## Webhook setup guide (Meta + local testing)
 
