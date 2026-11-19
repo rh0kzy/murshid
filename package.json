@@ -38,6 +38,7 @@
     "demo:load": "ts-node scripts/seed-demo.ts load",
     "demo:reset": "ts-node scripts/seed-demo.ts reset",
     "demo:remove": "ts-node scripts/seed-demo.ts remove",
+    "demo:embed": "ts-node scripts/embed-demo.ts",
     "scenarios:reply": "ts-node scripts/run-reply-scenarios.ts"
   },
   "dependencies": {

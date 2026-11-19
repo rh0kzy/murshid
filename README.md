@@ -268,7 +268,10 @@ For prospect recordings. All of it is **fake** and labelled as such: a dedicated
 pnpm demo:load     # idempotent: upserts knowledge, inserts activity only if missing
 pnpm demo:reset    # delete demo tenant data and reload with a fresh 14-day window
 pnpm demo:remove   # delete the demo tenant and all its data (cascade)
+pnpm demo:embed    # optional, requires MISTRAL_API_KEY: generate real embeddings for live retrieval
 ```
+
+Run `pnpm demo:embed` after `demo:load`/`demo:reset` before recording a **live** retrieval demo — otherwise listings and FAQs have no vectors and the bot cannot ground its replies. It is safe to re-run (unchanged content is skipped).
 
 Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env`, database up). First run `pnpm prisma migrate deploy && pnpm prisma db seed`. The dashboard flags the tenant with a **Demo data** badge; never present these metrics as real results.
 
