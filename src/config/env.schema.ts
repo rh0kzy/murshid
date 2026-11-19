@@ -29,17 +29,53 @@ const EnvSchema = z.object({
     z.string().min(1, 'REDIS_URL is required (redis://host:6379)'),
   ),
 
-  // LLM provider selection. Only 'mistral' exists today; the interface makes it swappable.
-  LLM_PROVIDER: z.enum(['mistral']).default('mistral'),
-  // Required in production (chat + embeddings). Optional in development/tests.
+  // Chat and embedding providers are selected independently. LLM_PROVIDER is
+  // kept as a legacy alias for CHAT_PROVIDER (resolved in parseEnv).
+  LLM_PROVIDER: z.enum(['mistral', 'openai-compatible', 'ollama']).default('mistral'),
+  CHAT_PROVIDER: z.enum(['mistral', 'openai-compatible', 'ollama']).optional(),
+  EMBEDDING_PROVIDER: z.enum(['mistral', 'ollama']).default('mistral'),
+
+  // --- Mistral (chat + embeddings) ---
   MISTRAL_API_KEY: z.string().min(1).optional(),
-  // Default chat model; a tenant may override it via tenants.reply_config.model.
   MISTRAL_MODEL: z.string().default('mistral-small-latest'),
   EMBEDDING_MODEL: z.string().default('mistral-embed'),
-  // Overridable for local mocks/tests.
   MISTRAL_API_BASE_URL: z.string().url().default('https://api.mistral.ai'),
-  // Cost estimation only — adjust to the published price of the selected model.
-  // Values are USD per 1M tokens; they never affect behavior.
+
+  // --- Generic OpenAI-compatible chat ---
+  // Any endpoint speaking /v1/chat/completions works: Gemini, Groq, Cerebras,
+  // GitHub Models, OpenRouter, or a local Ollama model served under /v1.
+  OPENAI_COMPATIBLE_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
+  OPENAI_COMPATIBLE_API_KEY: z.string().min(1).optional(),
+  OPENAI_COMPATIBLE_MODEL: z.string().default('gpt-4o-mini'),
+
+  // --- Local Ollama (chat via OpenAI-compatible /v1, embeddings via /api/embed) ---
+  OLLAMA_BASE_URL: z.string().url().default('http://127.0.0.1:11434'),
+  OLLAMA_CHAT_MODEL: z.string().default('llama3.2'),
+  OLLAMA_EMBEDDING_MODEL: z.string().default('mxbai-embed-large'),
+  // Must equal the pgvector column size (vector(1024)); verified at startup and first use.
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(1024),
+
+  // --- Data protection ---
+  // may-train-on-prompts providers are restricted to the demo tenant unless
+  // the loud override below is explicitly enabled by the operator.
+  MISTRAL_DATA_POLICY: z.enum(['private', 'may-train-on-prompts']).default('private'),
+  OPENAI_COMPATIBLE_DATA_POLICY: z
+    .enum(['private', 'may-train-on-prompts'])
+    .default('may-train-on-prompts'),
+  OLLAMA_DATA_POLICY: z.enum(['private', 'may-train-on-prompts']).default('private'),
+  ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+
+  // --- Structured output & pricing (configuration, not code) ---
+  // Comma-separated provider names with a reliable JSON mode. Others use a
+  // strict prompt + extract/validate + one retry (see llm/structured-output.ts).
+  LLM_JSON_MODE_PROVIDERS: z.string().default('mistral'),
+  // JSON object: { "model": { "input": usdPerMillion, "output": usdPerMillion } }.
+  // An empty table means every provider is treated as free (cost = 0).
+  LLM_PRICE_TABLE_JSON: z.string().default('{}'),
+  // Legacy scalar fallback when a model is absent from the price table.
   LLM_INPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.1),
   LLM_OUTPUT_USD_PER_MTOK: z.coerce.number().nonnegative().default(0.3),
 
@@ -82,8 +118,36 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
   }
 
   const env = parsed.data;
-  if (env.NODE_ENV === 'production' && !env.MISTRAL_API_KEY) {
+  // CHAT_PROVIDER wins; LLM_PROVIDER is the legacy alias used by older .env files.
+  env.CHAT_PROVIDER = (cleaned['CHAT_PROVIDER'] || env.LLM_PROVIDER) as Env['CHAT_PROVIDER'];
+  try {
+    const table: unknown = JSON.parse(env.LLM_PRICE_TABLE_JSON);
+    if (table === null || typeof table !== 'object' || Array.isArray(table)) {
+      throw new Error('expected a JSON object');
+    }
+  } catch (error) {
+    throw new Error(`LLM_PRICE_TABLE_JSON must be a JSON object: ${String((error as Error).message)}`);
+  }
+  if (env.NODE_ENV === 'production' && env.CHAT_PROVIDER === 'mistral' && !env.MISTRAL_API_KEY) {
     throw new Error('MISTRAL_API_KEY is required when NODE_ENV=production (see .env.example)');
+  }
+  if (
+    env.NODE_ENV === 'production' &&
+    env.CHAT_PROVIDER === 'openai-compatible' &&
+    !env.OPENAI_COMPATIBLE_API_KEY
+  ) {
+    throw new Error(
+      'OPENAI_COMPATIBLE_API_KEY is required when NODE_ENV=production and CHAT_PROVIDER=openai-compatible',
+    );
+  }
+  if (
+    env.NODE_ENV === 'production' &&
+    env.EMBEDDING_PROVIDER === 'mistral' &&
+    !env.MISTRAL_API_KEY
+  ) {
+    throw new Error(
+      'MISTRAL_API_KEY is required when NODE_ENV=production and EMBEDDING_PROVIDER=mistral',
+    );
   }
   if (env.NODE_ENV === 'production' && !env.WHATSAPP_APP_SECRET) {
     throw new Error('WHATSAPP_APP_SECRET is required when NODE_ENV=production (webhook signature verification)');

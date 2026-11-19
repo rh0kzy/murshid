@@ -44,19 +44,23 @@ export class MissingApiKeyError extends Error {
   }
 }
 
-export interface LlmProvider {
+/** Chat completion contract (reply generation, understanding, confidence scoring). */
+export interface ChatProvider {
   readonly name: string;
-
-  /** Chat completion (reply generation, qualification extraction, confidence scoring). */
   complete(request: LlmCompletionRequest): Promise<LlmCompletionResult>;
+}
 
-  /**
-   * Batch embeddings for the knowledge base (vector search). Implementations
-   * MUST retry transient failures with backoff and respect rate limits; the
-   * returned tokensIn feeds usage_logs at the call site.
-   */
+/**
+ * Batch embedding contract for the knowledge base. Implementations MUST retry
+ * transient failures with backoff, respect rate limits, and return vectors of
+ * the configured dimension; tokensIn feeds usage_logs at the call site.
+ */
+export interface EmbeddingProvider {
+  readonly name: string;
   embedBatch(request: LlmEmbeddingRequest): Promise<LlmEmbeddingResult>;
-
-  /** Single-text convenience wrapper. */
   embed(text: string, model?: string): Promise<number[]>;
 }
+
+/** Legacy combined interface (Mistral implements both halves). */
+export type LlmProvider = ChatProvider & EmbeddingProvider;
+
