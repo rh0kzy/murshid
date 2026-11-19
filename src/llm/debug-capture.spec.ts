@@ -115,6 +115,21 @@ describe('recordHttpAttempt', () => {
     expect(settings.enabled).toBe(false);
   });
 
+  it('reuses one run id per process when none is configured', () => {
+    const first = debugCaptureSettingsFromEnv({
+      LLM_DEBUG_CAPTURE: true,
+      LLM_DEBUG_CAPTURE_DIR: 'x',
+      LLM_DEBUG_CAPTURE_MAX_CHARS: 100,
+    });
+    const second = debugCaptureSettingsFromEnv({
+      LLM_DEBUG_CAPTURE: true,
+      LLM_DEBUG_CAPTURE_DIR: 'x',
+      LLM_DEBUG_CAPTURE_MAX_CHARS: 100,
+    });
+    expect(first.runId).toBe(second.runId);
+    expect(first.runId).toMatch(/^capture-/);
+  });
+
   it('captures failed HTTP attempts (status and error) too', () => {
     const dir = tempDir();
     try {

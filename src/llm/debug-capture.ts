@@ -54,13 +54,17 @@ export interface CapturedResponseSummary {
   parseError: boolean;
 }
 
+let fallbackRunId: string | undefined;
+
 export function debugCaptureSettingsFromEnv(
   env: Pick<Env, 'LLM_DEBUG_CAPTURE' | 'LLM_DEBUG_CAPTURE_DIR' | 'LLM_DEBUG_CAPTURE_MAX_CHARS' | 'LLM_DEBUG_RUN_ID'>,
 ): DebugCaptureSettings {
+  // One run id per process: computing it per call would create a file per call.
+  fallbackRunId ??= `capture-${process.pid}-${Date.now()}`;
   return {
     enabled: env.LLM_DEBUG_CAPTURE,
     dir: env.LLM_DEBUG_CAPTURE_DIR,
-    runId: env.LLM_DEBUG_RUN_ID || `capture-${process.pid}-${Date.now()}`,
+    runId: env.LLM_DEBUG_RUN_ID || fallbackRunId,
     maxChars: env.LLM_DEBUG_CAPTURE_MAX_CHARS,
   };
 }
