@@ -303,6 +303,11 @@ Requires the setup in [Running locally](#running-locally) (`pnpm install`, `.env
 | `MISTRAL_DATA_POLICY` / `OPENAI_COMPATIBLE_DATA_POLICY` / `OLLAMA_DATA_POLICY` | no | `private` or `may-train-on-prompts` |
 | `ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS` | no (default `false`) | loud override; enabling it for real tenants requires a reviewed data agreement |
 | `LLM_JSON_MODE_PROVIDERS` / `LLM_PRICE_TABLE_JSON` | no | comma-separated reliable-JSON providers / per-model USD-per-1M-tokens JSON (empty = free) |
+| `LLM_JSON_SCHEMA_PROVIDERS` | no (default empty) | providers with native JSON-schema structured output (verified on Gemini's OpenAI-compatible endpoint) |
+| `LLM_UNDERSTANDING_MAX_TOKENS` / `LLM_GENERATION_MAX_TOKENS` | no | output budgets (`800` / `1200`); reasoning tokens count against them |
+| `LLM_REASONING_EFFORT` | no | `minimal` / `low` / `medium` / `high` for OpenAI-compatible reasoning models |
+| `LLM_HTTP_MAX_ATTEMPTS` / `LLM_RETRY_BASE_DELAY_MS` / `LLM_RETRY_MAX_DELAY_MS` | no | retry policy for 429/5xx/network (`4` / `500` / `8000`) |
+| `LLM_DEBUG_CAPTURE` / `LLM_DEBUG_CAPTURE_DIR` / `LLM_DEBUG_CAPTURE_MAX_CHARS` | no (default off) | opt-in masked raw capture, **demo tenants only**, for diagnosing provider failures |
 | `LLM_INPUT_USD_PER_MTOK` / `LLM_OUTPUT_USD_PER_MTOK` | no | legacy scalar price fallback (default `0` = free) |
 | `ADMIN_API_KEY` | required in production (min 32 chars) | global admin auth; unset = admin routes locked (fail closed) |
 | `WHATSAPP_VERIFY_TOKEN` | yes for webhook setup | your chosen hub token (Meta dashboard) |
@@ -352,6 +357,7 @@ OPENAI_COMPATIBLE_MODEL=gemini-3.1-flash-lite
 OPENAI_COMPATIBLE_DATA_POLICY=may-train-on-prompts
 EMBEDDING_PROVIDER=mistral   # or ollama (below)
 LLM_JSON_MODE_PROVIDERS=mistral   # Gemini uses strict prompt + retry instead of JSON mode
+LLM_JSON_SCHEMA_PROVIDERS=openai-compatible   # native JSON schema for understanding
 ```
 
 The same three variables work for Groq (`https://api.groq.com/openai/v1`),
@@ -414,11 +420,21 @@ EMBEDDING_MODEL=mistral-embed
 
 ### Structured output with unreliable models
 
-Gemini/free/local models often ignore `response_format`. For any provider not
-listed in `LLM_JSON_MODE_PROVIDERS`, the engine appends a strict JSON
-instruction, uses `extractJsonObject` + Zod validation, retries once with a
-stricter prompt, then falls back to the existing heuristic (understanding) or
-handoff (generation). A malformed model response never crashes the pipeline.
+Understanding is JSON; generation is plain text. A customer reply is plain
+text, so asking the model to wrap it in JSON only adds failure modes
+(truncated or fenced JSON, renamed keys). Generation therefore asks for the
+reply itself and uses the exact marker `MURSHID_INSUFFICIENT_GROUNDING` when
+the knowledge base cannot answer; that marker still maps to the existing safe
+handoff, and the verifier is unchanged.
+
+For understanding, providers listed in `LLM_JSON_SCHEMA_PROVIDERS` receive a
+native `response_format: json_schema` (verified on Gemini's OpenAI-compatible
+endpoint), which also stops the model from omitting required keys. Providers
+listed in `LLM_JSON_MODE_PROVIDERS` receive `json_object`. Everything else gets
+a strict JSON instruction, `extractJsonObject` + Zod validation, one cheap
+repair for truncated JSON, then a single retry with a stricter prompt before
+the existing heuristic (understanding) or handoff (generation). A malformed
+model response never crashes the pipeline.
 
 ### Re-embedding after a model switch
 

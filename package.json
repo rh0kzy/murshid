@@ -40,7 +40,8 @@
     "demo:remove": "ts-node scripts/seed-demo.ts remove",
     "demo:embed": "ts-node scripts/embed-demo.ts",
     "reembed": "ts-node scripts/reembed.ts",
-    "scenarios:reply": "ts-node scripts/run-reply-scenarios.ts"
+    "scenarios:reply": "ts-node scripts/run-reply-scenarios.ts",
+    "scenarios:compare": "ts-node scripts/measure-reply-models.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.9",
