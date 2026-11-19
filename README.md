@@ -3,7 +3,7 @@
 WhatsApp AI assistant for real estate agents — built by **Massar Agency** as a multi-tenant SaaS.
 Murshid answers property inquiries on WhatsApp (Instagram and Facebook later) in **Arabic, English and French**, qualifies buyers, and alerts the human agent when a lead is hot or when the bot is not confident.
 
-**Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection). The engine runs on Mistral behind the `LlmProvider` interface; deterministic tests cover every gate, and a real-provider transcript script exists for evidence.
+**Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection). The engine runs on Mistral behind the `LlmProvider` interface; deterministic tests cover every gate, and a real-provider transcript script exists for evidence. A **fictional, clearly-labelled demo dataset** is included for prospect recordings (see [Demo](#demo-fictional-data)). **Verified here:** migrations, seed, demo load/reset/remove, all P0 dashboard endpoints, unit/integration tests, both builds, and a clean clone. **Not verified here:** live Meta message delivery and live Mistral latency (no real credentials in this environment); no demo metric is presented as a real result.
 
 ---
 
@@ -255,6 +255,22 @@ curl http://localhost:3000/healthz/ready   # {"status":"ok","checks":{"db":true,
 | `node scripts/mock-graph-api.mjs` | local Graph API mock on :4000 |
 | `node scripts/replay-webhook.mjs --fixture test/fixtures/whatsapp-text.json` | signed webhook replay |
 | `docker compose down -v` | tear down including the data volume |
+
+## Demo (fictional data)
+
+For prospect recordings. All of it is **fake** and labelled as such: a dedicated tenant `demo-cedar-crest-realty` ("Cedar & Crest Realty", `isDemo=true`, shown with a **Demo data** badge in the dashboard), 12 fictional listings across real Dubai communities, 14 days of activity (40 conversations in Arabic/English/mixed, hot/warm/cold leads, handoffs, viewing request, complaint, negotiation, out-of-scope question), matching `usage_logs` and `notifications`. Fake phones use the non-routable `+000-DEMO-####` format; URLs use `example.com`. Real tenants are never written to.
+
+```bash
+pnpm demo:load     # idempotent: upserts knowledge, inserts activity only if missing
+pnpm demo:reset    # delete demo tenant data and reload with a fresh 14-day window
+pnpm demo:remove   # delete the demo tenant and all its data (cascade)
+```
+
+Requires a running database (`DATABASE_URL`). First run `pnpm prisma migrate deploy && pnpm prisma db seed`. The dashboard flags the tenant with a **Demo data** badge; never present these metrics as real results.
+
+- **Live demo script (exact messages, expected behaviour, credential dependencies):** [`docs/demo-script.md`](docs/demo-script.md)
+- **Recording checklist (two phones, 24-hour window, tunnel, reset, what to blur):** [`docs/demo-recording-checklist.md`](docs/demo-recording-checklist.md)
+- Steps that need a real `MISTRAL_API_KEY` (understanding/generation/embeddings) or real Meta credentials (webhook in/out, agent alerts) are marked in the script. Without them, use the seeded conversations and `pnpm ts-node scripts/replay-hot-lead-alert.ts` — and say so on camera.
 
 ## Environment variables
 
