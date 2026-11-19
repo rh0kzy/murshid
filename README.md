@@ -150,10 +150,11 @@ Thresholds come from `tenants.retrieval_config` JSON (`{ high, low, gapMin }`) w
 
 **Failure policy.** Embedding or search failures never crash the pipeline: `retrieve` returns `{ unavailable: true }` and the pipeline's retrieval step flags the context (`retrievalUnavailable`) so the reply step can hand off to a human. Without an API key, embedding is deferred: the queue job retries, content hashes stay unchanged, so nothing re-embeds once a key appears.
 
-**Evaluation.** `scripts/evaluate-retrieval.ts` runs 37 bilingual queries (Arabic, English, mixed, Arabizi, price/area/bedroom based, FAQ questions, and out-of-scope probes) against the seed data with the **configured** embedding provider, reporting top-1/top-3 hit rates, similarity distributions for hits vs misses, out-of-scope flagging, and a recommended threshold. It prints the provider/model and probes the chat provider first; if none is reachable it exits non-zero and fakes nothing:
+**Evaluation.** `scripts/evaluate-retrieval.ts` runs 37 bilingual queries (Arabic, English, mixed, Arabizi, price/area/bedroom based, FAQ questions, and out-of-scope probes) with the **configured** embedding provider, reporting top-1/top-3 hit rates, similarity distributions for hits vs misses, out-of-scope flagging, and a recommended threshold. It prints the provider/model and tenant, probes the chat provider first, and enforces the data-policy guard on its direct embedding calls. If the provider is unreachable it exits non-zero and fakes nothing. It targets the **demo tenant by default** (so a `may-train-on-prompts` provider is allowed); override with `--tenant <id|slug>`:
 
 ```bash
 pnpm ts-node scripts/evaluate-retrieval.ts
+pnpm ts-node scripts/evaluate-retrieval.ts -- --tenant <id|slug>
 ```
 
 ### Reply engine
@@ -196,10 +197,15 @@ dedupe → state-guard → reply-engine → reply-or-handoff
 **Tests and scenarios.** `pnpm test` covers gates, verifier wrong-price/reference, handoffs, debounce/claiming, opt-out, loop cap, injection and the admin guard, plus a 33-scenario suite across Arabic, English, mixed, Arabizi and French. The deterministic scenarios use a fake provider; they do not claim to measure model quality. The real transcript script runs the same scenarios through the real provider, real DB retrieval and real verifier:
 
 ```bash
-pnpm scenarios:reply            # all 33
-pnpm scenarios:reply -- 10      # first 10
-pnpm scenarios:reply -- arabic  # one group
+pnpm scenarios:reply                         # all 33, demo tenant by default
+pnpm scenarios:reply -- 10                   # first 10
+pnpm scenarios:reply -- arabic               # one group
+pnpm scenarios:reply -- --tenant <id|slug>   # explicit tenant
 ```
+
+Both offline scripts default to the demo tenant (`demo-cedar-crest-realty`) so the
+free Gemini provider passes the data-policy guard; the guard itself is unchanged
+and still blocks real tenants on a `may-train-on-prompts` provider.
 
 ### Admin API authentication
 
@@ -470,11 +476,17 @@ Seed + store the tenant credentials (encrypted at rest):
 
 ```bash
 pnpm prisma db seed
+pnpm demo:load   # creates the demo tenant's dedicated WhatsApp channel row
 pnpm ts-node scripts/set-channel-credentials.ts \
-  --tenant horizon-realty-dubai \
+  --tenant demo-cedar-crest-realty \
   --phone-number-id <phone_number_id> \
   --access-token <temporary access token>
 ```
+
+`pnpm demo:load` is repeatable after credentials are attached: the channel row
+is keyed by `(tenant, channel)`, so the Meta `phone_number_id` is preserved.
+Webhooks resolve tenants by `phone_number_id`, so a number already attached to
+another tenant must be detached there first.
 
 ### 3. Expose the local server (free: cloudflared quick tunnel)
 

@@ -5,10 +5,14 @@
  * Usage:
  *   ENCRYPTION_KEY=$(openssl rand -hex 32) \
  *   pnpm ts-node scripts/set-channel-credentials.ts \
- *     --tenant horizon-realty-dubai \
+ *     --tenant demo-cedar-crest-realty \
  *     --phone-number-id 123456789012345 \
  *     --access-token "EAAG..." \
  *     [--app-secret "abcdef1234567890"]
+ *
+ * The demo tenant already owns a dedicated WhatsApp channel row; this command
+ * replaces its placeholder externalAccountRef with the Meta phone_number_id.
+ * Later `pnpm demo:load` runs keep that ref (see scripts/seed-demo.ts).
  *
  * The credentials are AES-256-GCM encrypted with ENCRYPTION_KEY before they
  * touch the database. Nothing sensitive is printed.
@@ -63,28 +67,36 @@ async function main(): Promise<void> {
       process.exit(1);
     }
 
-    await prisma.tenantChannel.upsert({
-      where: { tenantId_channel: { tenantId: tenant.id, channel: 'whatsapp' } },
-      update: {
-        externalAccountRef: args.phoneNumberId,
-        credentials: encryptJson(key, {
-          accessToken: args.accessToken,
-          ...(args.appSecret ? { appSecret: args.appSecret } : {}),
-        }) as unknown as object,
-        status: 'connected',
-      },
-      create: {
-        tenantId: tenant.id,
-        channel: Channel.whatsapp,
-        externalAccountRef: args.phoneNumberId,
-        displayName: 'WhatsApp Cloud API',
-        credentials: encryptJson(key, {
-          accessToken: args.accessToken,
-          ...(args.appSecret ? { appSecret: args.appSecret } : {}),
-        }) as unknown as object,
-        status: 'connected',
-      },
-    });
+    const credentials = encryptJson(key, {
+      accessToken: args.accessToken,
+      ...(args.appSecret ? { appSecret: args.appSecret } : {}),
+    }) as unknown as object;
+    try {
+      await prisma.tenantChannel.upsert({
+        where: { tenantId_channel: { tenantId: tenant.id, channel: 'whatsapp' } },
+        update: {
+          externalAccountRef: args.phoneNumberId,
+          credentials,
+          status: 'connected',
+        },
+        create: {
+          tenantId: tenant.id,
+          channel: Channel.whatsapp,
+          externalAccountRef: args.phoneNumberId,
+          displayName: 'WhatsApp Cloud API',
+          credentials,
+          status: 'connected',
+        },
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
+        throw new Error(
+          `phone_number_id ${args.phoneNumberId} is already attached to another tenant. ` +
+            'Webhooks resolve tenants by phone_number_id, so detach it there first.',
+        );
+      }
+      throw error;
+    }
 
     console.log(
       `WhatsApp credentials stored (encrypted) for tenant "${tenant.slug}" ` +

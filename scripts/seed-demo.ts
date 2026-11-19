@@ -395,11 +395,32 @@ export async function runDemo(mode: Mode, prisma: PrismaClient, slug = DEMO_SLUG
     : await prisma.tenant.create({ data: { id: id.tenant, slug, ...config } });
   const tid = tenant.id;
 
-  await prisma.tenantChannel.upsert({
-    where: { channel_externalAccountRef: { channel: 'whatsapp', externalAccountRef: id.channelRef } },
-    update: { tenantId: tid, displayName: 'Cedar & Crest — Demo WhatsApp', status: 'connected' },
-    create: { id: id.channel, tenantId: tid, channel: 'whatsapp', externalAccountRef: id.channelRef, displayName: 'Cedar & Crest — Demo WhatsApp', status: 'connected' },
+  // One dedicated WhatsApp row per demo tenant. Resolve it by (tenant, channel),
+  // NOT by the placeholder externalAccountRef: set-channel-credentials.ts
+  // replaces that ref with the real Meta phone_number_id, and a later `load`
+  // must keep it instead of trying to insert a second row for the same channel.
+  const channelWhere = { tenantId_channel: { tenantId: tid, channel: 'whatsapp' as const } };
+  const existingChannel = await prisma.tenantChannel.findUnique({
+    where: channelWhere,
+    select: { id: true },
   });
+  if (existingChannel) {
+    await prisma.tenantChannel.update({
+      where: channelWhere,
+      data: { displayName: 'Cedar & Crest — Demo WhatsApp', status: 'connected' },
+    });
+  } else {
+    await prisma.tenantChannel.create({
+      data: {
+        id: id.channel,
+        tenantId: tid,
+        channel: 'whatsapp',
+        externalAccountRef: id.channelRef,
+        displayName: 'Cedar & Crest — Demo WhatsApp',
+        status: 'connected',
+      },
+    });
+  }
 
   for (let i = 0; i < LISTINGS.length; i++) {
     const l = LISTINGS[i]!;

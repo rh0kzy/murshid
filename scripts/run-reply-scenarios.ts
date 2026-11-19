@@ -8,10 +8,15 @@
  * provider is unreachable it exits non-zero with a clear banner — it never
  * invents a transcript.
  *
+ * Defaults to the demo tenant (demo-cedar-crest-realty) so a free provider
+ * flagged may-train-on-prompts is allowed by the data-policy guard. Override
+ * with --tenant <id|slug>; the guard still applies to that target.
+ *
  * Run:
- *   pnpm scenarios:reply            # all scenarios
- *   pnpm scenarios:reply -- 10      # first 10
- *   pnpm scenarios:reply -- arabic  # one group
+ *   pnpm scenarios:reply                         # all scenarios, demo tenant
+ *   pnpm scenarios:reply -- 10                   # first 10
+ *   pnpm scenarios:reply -- arabic               # one group
+ *   pnpm scenarios:reply -- --tenant <id|slug>   # explicit tenant
  */
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
@@ -23,8 +28,8 @@ import type { ReplyDecision } from '../src/reply/reply.types';
 import { TenantsService } from '../src/tenants/tenants.service';
 import { UsageService } from '../src/usage/usage.service';
 import { assertChatReachable, buildProviders, printBanner } from './provider-setup';
-
-const SEED_TENANT_SLUG = 'horizon-realty-dubai';
+import { findScriptTenant, resolveTenantArg } from './script-tenant';
+import { DEMO_SLUG } from './seed-demo';
 
 interface Row {
   scenario: ReplyScenario;
@@ -39,8 +44,13 @@ interface Row {
 }
 
 function selectScenarios(args: string[]): ReplyScenario[] {
-  const limit = args.find((arg) => /^\d+$/.test(arg));
-  const group = args.find((arg) => !/^\d+$/.test(arg));
+  const cleaned = args.filter((arg, index) => {
+    if (arg === '--' || arg.startsWith('--tenant=')) return false;
+    if (arg === '--tenant' || args[index - 1] === '--tenant') return false;
+    return true;
+  });
+  const limit = cleaned.find((arg) => /^\d+$/.test(arg));
+  const group = cleaned.find((arg) => !/^\d+$/.test(arg));
   let scenarios = REPLY_SCENARIOS;
   if (group) scenarios = scenarios.filter((scenario) => scenario.group === group);
   if (limit) scenarios = scenarios.slice(0, Number(limit));
@@ -62,10 +72,14 @@ function printDecision(row: Row): void {
 async function main(): Promise<void> {
   const providers = buildProviders();
   await assertChatReachable(providers);
-  printBanner(providers, `REAL REPLY TRANSCRIPT — tenant ${SEED_TENANT_SLUG}`);
-
   const { env, factory } = providers;
   const prisma = new PrismaClient();
+  const tenantRef = resolveTenantArg(process.argv.slice(2), DEMO_SLUG);
+  const target = await findScriptTenant(prisma, tenantRef);
+  printBanner(
+    providers,
+    `REAL REPLY TRANSCRIPT — tenant ${target.slug}${target.isDemo ? ' [DEMO DATA]' : ' [REAL TENANT]'}`,
+  );
   try {
     const usage = new UsageService(prisma as never);
     const tenants = new TenantsService(prisma as never);
@@ -73,10 +87,8 @@ async function main(): Promise<void> {
     const areas = new AreaResolverService(prisma as never);
     const engine = new ReplyEngineService(env, factory, knowledge, areas, usage);
 
-    const tenantRow = await prisma.tenant.findUnique({ where: { slug: SEED_TENANT_SLUG } });
-    if (!tenantRow) throw new Error(`Seed tenant "${SEED_TENANT_SLUG}" not found. Run: pnpm prisma db seed`);
-    const tenant = await tenants.getReplySettings(tenantRow.id);
-    if (!tenant) throw new Error(`Tenant settings missing for ${SEED_TENANT_SLUG}`);
+    const tenant = await tenants.getReplySettings(target.id);
+    if (!tenant) throw new Error(`Tenant settings missing for ${target.slug}`);
 
     const missingEmbeddings = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(
       `SELECT count(*)::bigint AS count FROM listings

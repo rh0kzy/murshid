@@ -8,15 +8,23 @@
  * hit rates and similarity distributions. If the provider is unreachable it
  * EXITS WITH A CLEAR BANNER — it never fakes results.
  *
+ * Defaults to the demo tenant (demo-cedar-crest-realty) so a free provider
+ * flagged may-train-on-prompts is allowed by the data-policy guard. Override
+ * with --tenant <id|slug>; the guard still applies to that target.
+ *
  * Run:  pnpm ts-node scripts/evaluate-retrieval.ts
+ *       pnpm ts-node scripts/evaluate-retrieval.ts -- --tenant <id|slug>
  */
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { KnowledgeService } from '../src/knowledge/knowledge.service';
 import { buildListingEmbeddingText, buildFaqEmbeddingText, contentHash } from '../src/knowledge/embedding-text';
 import { assertEmbeddingDimension } from '../src/llm/embedding-dimension';
+import { assertDataPolicyAllowed } from '../src/llm/data-policy';
 import { EVAL_QUERIES } from '../test/eval/queries';
 import { assertChatReachable, buildProviders, printBanner } from './provider-setup';
+import { findScriptTenant, resolveTenantArg } from './script-tenant';
+import { DEMO_SLUG } from './seed-demo';
 
 async function main(): Promise<void> {
   const providers = buildProviders();
@@ -28,13 +36,24 @@ async function main(): Promise<void> {
   const embeddingModel = factory.defaultEmbeddingModel(embeddingName);
   const embeddingProvider = factory.createEmbedding();
   const prisma = new PrismaClient();
+  const tenantRef = resolveTenantArg(process.argv.slice(2), DEMO_SLUG);
+  const tenant = await findScriptTenant(prisma, tenantRef);
+  console.log(`Tenant: ${tenant.slug}${tenant.isDemo ? ' [DEMO DATA]' : ' [REAL TENANT]'}`);
   const usageStub = { record: async () => undefined } as unknown as never;
-  const tenantsStub = { getTenantById: async () => null } as unknown as never;
+  const tenantsStub = {
+    getTenantById: async () => ({ id: tenant.id, slug: tenant.slug, name: tenant.slug, isDemo: tenant.isDemo }),
+  } as unknown as never;
   const knowledge = new KnowledgeService(prisma as never, factory, usageStub, tenantsStub);
-
-  const tenant = await prisma.tenant.findUnique({ where: { slug: 'horizon-realty-dubai' } });
-  if (!tenant) throw new Error('Seed first: pnpm prisma db seed');
   const tenantId = tenant.id;
+
+  // This script embeds directly (not through the queue), so enforce the same
+  // data policy explicitly. The guard is never weakened for offline scripts.
+  assertDataPolicyAllowed({
+    providerName: embeddingProvider.name,
+    policy: factory.dataPolicyFor(embeddingProvider.name),
+    isDemoTenant: tenant.isDemo,
+    allowRealTenantOverride: factory.allowRealTenantData(),
+  });
 
   // 1. Ensure embeddings exist (model-aware content hash does the dedupe).
   console.log(`Ensuring embeddings exist (${embeddingName}/${embeddingModel})...`);

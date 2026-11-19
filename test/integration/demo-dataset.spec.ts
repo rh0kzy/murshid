@@ -74,6 +74,37 @@ async function cleanup(): Promise<void> {
     expect(idsAfter).toEqual(idsBefore);
   });
 
+  it('gives the demo tenant exactly one dedicated WhatsApp channel row', async () => {
+    const channels = await prisma.tenantChannel.findMany({ where: { tenantId: IDS.tenant } });
+    expect(channels).toHaveLength(1);
+    expect(channels[0]).toMatchObject({
+      channel: 'whatsapp',
+      status: 'connected',
+      externalAccountRef: IDS.channelRef,
+    });
+    const realChannels = await prisma.tenantChannel.count({ where: { tenantId: REAL_TENANT_ID } });
+    expect(realChannels).toBe(0);
+  });
+
+  it('keeps an attached Meta phone number across a repeated demo load', async () => {
+    const metaPhoneId = 'meta-test-phone-999';
+    await prisma.tenantChannel.update({
+      where: { tenantId_channel: { tenantId: IDS.tenant, channel: 'whatsapp' } },
+      data: { externalAccountRef: metaPhoneId },
+    });
+    const before = await counts(IDS.tenant);
+
+    // This mirrors set-channel-credentials.ts: it upserts on (tenant, channel)
+    // and replaces externalAccountRef with the Meta phone_number_id.
+    await runDemo('load', prisma, SLUG);
+
+    const after = await counts(IDS.tenant);
+    expect(after).toEqual(before);
+    const channels = await prisma.tenantChannel.findMany({ where: { tenantId: IDS.tenant } });
+    expect(channels).toHaveLength(1);
+    expect(channels[0]?.externalAccountRef).toBe(metaPhoneId);
+  });
+
   it('never mixes demo data into a real tenant', async () => {
     const real = await counts(REAL_TENANT_ID);
     expect(real.tenant?.isDemo).toBe(false);
