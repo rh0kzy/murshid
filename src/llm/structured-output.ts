@@ -37,6 +37,8 @@ export interface StructuredCompleteOptions<T> {
 export interface StructuredOutcome<T> {
   value: T | null;
   attempts: number;
+  /** True when every attempt failed because the provider threw (503/timeout/etc.). */
+  providerFailed: boolean;
 }
 
 /**
@@ -50,6 +52,8 @@ export async function structuredComplete<T>(
 ): Promise<StructuredOutcome<T>> {
   const warn = options.log ?? ((entry) => logger.warn(entry));
   let attempts = 0;
+  let threwOnAll = true;
+  let anyReturned = false;
   for (const retry of [false, true]) {
     attempts++;
     try {
@@ -63,9 +67,11 @@ export async function structuredComplete<T>(
         responseFormat: usesJson ? 'json' : undefined,
         jsonSchema: usesSchema ? options.jsonSchema : undefined,
       });
+      anyReturned = true;
+      threwOnAll = false;
       const raw = result.text ?? '';
       const value = options.parse(raw);
-      if (value !== null) return { value, attempts };
+      if (value !== null) return { value, attempts, providerFailed: false };
       const repaired = options.repair?.(raw);
       if (repaired && repaired !== raw) {
         const repairedValue = options.parse(repaired);
@@ -76,7 +82,7 @@ export async function structuredComplete<T>(
             model: result.model,
             chars: raw.length,
           });
-          return { value: repairedValue, attempts };
+          return { value: repairedValue, attempts, providerFailed: false };
         }
       }
       warn({
@@ -97,5 +103,5 @@ export async function structuredComplete<T>(
       });
     }
   }
-  return { value: null, attempts };
+  return { value: null, attempts, providerFailed: threwOnAll && !anyReturned };
 }
