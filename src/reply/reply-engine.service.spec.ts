@@ -384,6 +384,80 @@ describe('ReplyEngineService', () => {
     expect(outcome.decision.action).toBe('send');
   });
 
+  it('degrades safely when the provider throws on generation (503/timeout)', async () => {
+    const provider = new FakeProvider(
+      JSON.stringify(understanding()),
+      JSON.stringify({ reply: 'HZN-1001 is available at AED 3,200,000.', grounded: true }),
+    );
+    jest.spyOn(provider, 'complete').mockImplementation(async (request) => {
+      const system = request.messages[0]?.content ?? '';
+      const isUnderstanding = system.includes('TASK: understanding');
+      if (isUnderstanding) {
+        return {
+          text: JSON.stringify(understanding()),
+          tokensIn: 120,
+          tokensOut: 40,
+          model: 'fake-model',
+        };
+      }
+      throw new Error('provider 503 UNAVAILABLE');
+    });
+    const knowledge = { retrieve: jest.fn().mockResolvedValue(retrieval()) };
+    const areas = { load: jest.fn().mockResolvedValue({ aliases: [], knownAreas: ['Dubai Marina'] }) };
+    const usage = { record: jest.fn().mockResolvedValue(undefined) };
+    const engine = new ReplyEngineService(
+      env,
+      {
+        chatProviderName: () => 'mistral',
+        createChat: () => provider,
+        defaultChatModel: () => 'test-model',
+        reliableJsonMode: () => true,
+        reliableJsonSchema: () => true,
+      } as unknown as LlmFactory,
+      knowledge as unknown as KnowledgeService,
+      areas as unknown as AreaResolverService,
+      usage as unknown as UsageService,
+    );
+    const outcome = await engine.compose(input());
+    expect(outcome.decision).toMatchObject({
+      action: 'handoff',
+      reason: 'other',
+      detail: 'provider_unavailable',
+    });
+    if (outcome.decision.action === 'handoff') {
+      expect(outcome.decision.holdingText).toContain('check with one of our advisors');
+    }
+  });
+
+  it('degrades safely when the provider throws on both steps (timeout)', async () => {
+    const provider = new FakeProvider('', '');
+    jest.spyOn(provider, 'complete').mockRejectedValue(new Error('network timeout'));
+    const knowledge = { retrieve: jest.fn().mockResolvedValue(retrieval()) };
+    const areas = { load: jest.fn().mockResolvedValue({ aliases: [], knownAreas: ['Dubai Marina'] }) };
+    const usage = { record: jest.fn().mockResolvedValue(undefined) };
+    const engine = new ReplyEngineService(
+      env,
+      {
+        chatProviderName: () => 'mistral',
+        createChat: () => provider,
+        defaultChatModel: () => 'test-model',
+        reliableJsonMode: () => true,
+        reliableJsonSchema: () => true,
+      } as unknown as LlmFactory,
+      knowledge as unknown as KnowledgeService,
+      areas as unknown as AreaResolverService,
+      usage as unknown as UsageService,
+    );
+    const outcome = await engine.compose(input());
+    // Understanding falls back to the deterministic heuristic; generation cannot
+    // run, so the engine hands off with the safe holding message.
+    expect(outcome.decision).toMatchObject({ action: 'handoff' });
+    if (outcome.decision.action === 'handoff') {
+      expect(outcome.decision.holdingText).toBeDefined();
+    }
+    expect(outcome.understanding.language).toBe('en');
+  });
+
   it('answers greetings without retrieval', async () => {
     const { engine, knowledge } = harness(
       understanding({ intent: 'greeting', language: 'ar' }),

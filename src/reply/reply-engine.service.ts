@@ -338,9 +338,15 @@ export class ReplyEngineService {
     timings.generation = Date.now() - generationStarted;
 
     if (!generated) {
+      // A provider outage (503/timeout) is not a malformed reply: degrade to
+      // the safe fallback (holding message + handoff) instead of reporting it
+      // as generation_invalid.
+      const detail = generatedOutcome.providerFailed
+        ? 'provider_unavailable'
+        : 'generation_invalid';
       timings.total = Date.now() - started;
       return this.outcome(
-        handoffDecision('other', input.tenant, understanding, 'generation_invalid'),
+        handoffDecision('other', input.tenant, understanding, detail),
         understanding,
         entities,
         summary,

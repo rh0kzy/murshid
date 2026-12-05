@@ -78,7 +78,7 @@ const EnvSchema = z.object({
   // Output budgets for the two LLM steps. Reasoning tokens count against these
   // on Gemini 3.x, so the generation budget must leave room for the reply.
   LLM_UNDERSTANDING_MAX_TOKENS: z.coerce.number().int().positive().max(8_192).default(800),
-  LLM_GENERATION_MAX_TOKENS: z.coerce.number().int().positive().max(8_192).default(1_200),
+  LLM_GENERATION_MAX_TOKENS: z.coerce.number().int().positive().max(8_192).default(1_500),
   // OpenAI-compatible reasoning effort (Gemini maps it to thinking_level).
   LLM_REASONING_EFFORT: z.enum(['minimal', 'low', 'medium', 'high']).optional(),
 

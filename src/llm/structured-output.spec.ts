@@ -92,7 +92,7 @@ describe('structuredComplete', () => {
       },
       repair: (raw) => `${raw}}`,
     });
-    expect(result).toEqual({ value: { reply: 'hello' }, attempts: 1 });
+    expect(result).toEqual({ value: { reply: 'hello' }, attempts: 1, providerFailed: false });
     expect(call).toHaveBeenCalledTimes(1);
   });
 
