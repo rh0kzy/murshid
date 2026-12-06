@@ -2,17 +2,17 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Get one cleared PayPal deposit by 31/12/2026 23:59 for a done-for-you WhatsApp speed-to-lead pilot for a Dubai boutique real-estate agency, delivered on the client's own Meta/LLM accounts reusing `murshid`, at $0 hosting cost to Aymen.
+**Goal:** Get one cleared USD bank-transfer deposit by 31/12/2026 23:59 for a done-for-you WhatsApp speed-to-lead pilot for a Dubai boutique real-estate agency, delivered on the client's own Meta/LLM accounts reusing `murshid`, at $0 hosting cost to Aymen.
 
 **Architecture:** No new product code by default. This plan verifies the existing `murshid` engine end-to-end locally, filters the already-scraped 477-row Dubai list into a ranked 200-target outreach list, builds a small commercial kit outside the repos (`sales-pilot/`), then runs a manual outreach → free Loom audit → call → deposit motion with pre-committed pivot dates. Code edits in `murshid/` are allowed only inside `src/reply/prompts/*` if the Day-0 gate fails there, under one owner.
 
-**Tech Stack:** NestJS 11 / TypeScript / Jest 30 / ts-node scripts (murshid), Python 3 stdlib only (`csv`, `re`, `unittest` — no new dependencies) for list filtering in `sales-pilot/`, PayPal Goods & Services invoices, Meta WhatsApp Cloud API (test number first), client-funded Mistral for real tenants.
+**Tech Stack:** NestJS 11 / TypeScript / Jest 30 / ts-node scripts (murshid), Python 3 stdlib only (`csv`, `re`, `unittest` — no new dependencies) for list filtering in `sales-pilot/`, USD bank-transfer invoices, Meta WhatsApp Cloud API (test number first), client-funded Mistral for real tenants.
 
 **Spec:** `docs/superpowers/specs/2026-12-05-dubai-real-estate-pilot-design.md` (including §11 builder-check amendments, which supersede earlier text where they conflict)
 
 ## Global Constraints
 
-- Deadline: money received by **31/12/2026 23:59**; "cleared" = available PayPal balance, never pending.
+- Deadline: money received by **31/12/2026 23:59**; "cleared" = funds credited and available in the USD bank account, never pending.
 - Budget: **$0** for Aymen — no ads, no paid hosting/tools; production costs (Meta fees, LLM key, hosting) on client-owned accounts, written into the agreement before work.
 - Price: founding pilot **$497 total = $249 deposit now + $248 at go-live**; pre-authorized fallback on a price objection: **$297 total** split $149 + $148; founding monthly care **$149/mo**, cancel any time after pilot.
 - Refund default: deposit 100% refunded if not live by access+7 days for provider reasons; pilot fee non-refundable after go-live.
@@ -27,7 +27,7 @@
 
 - **Invented price/reference in a reply** — a reasonable prospect expects the bot to hand off instead of quoting a number not in their listings; pinned by Task 2's wrong-price probe.
 - **Alert mistaken for delivered** — a `notifications` row at `queued`/`log` looks like success but sends nothing; pinned by Task 6 requiring `messages.delivery_status` evidence.
-- **Pending PayPal payment mistaken for cleared money** — first-sale holds are common; pinned by Task 8 requiring transaction ID + available-balance evidence.
+- **Pending bank transfer mistaken for cleared money** — incoming wires can sit uncredited; pinned by Task 8 requiring transfer reference + available-balance evidence.
 - **Number migration lockout** — an agency on the WhatsApp Business App can lose app access when its number moves to Cloud API; pinned by Task 6's test/new-number default before any public-number promise.
 - **Outreach ban/legal exposure** — automated or bulk sends from one number trigger bans and ToS risk; pinned by Task 7's manual, ramped, opt-out-logged cadence with a suppression list.
 
@@ -43,7 +43,7 @@
 - Create: `/home/aymen/Projects/sales-pilot/pilot-agreement.md` — one-page pilot terms (price, refund, pass-through costs, GST SLA, exit export, no-sales-guarantee).
 - Create: `/home/aymen/Projects/sales-pilot/outreach-scripts.md` — WhatsApp first touch, day+2 bump, day+5 breakup, LinkedIn note+DM, `info@` email; English primary, one opt-out line each.
 - Create: `/home/aymen/Projects/sales-pilot/demo-loom-script.md` — 45–60s generic master recording script built on `murshid/docs/demo-script.md`.
-- Create: `/home/aymen/Projects/sales-pilot/close-deposit-checklist.md` — 20-min call flow, PayPal invoice steps, cleared-evidence capture.
+- Create: `/home/aymen/Projects/sales-pilot/close-deposit-checklist.md` — 20-min call flow, USD bank-transfer invoice steps, cleared-evidence capture.
 - Create: `/home/aymen/Projects/sales-pilot/contra-and-referrals.md` — Contra listing draft + agency-referral DM (15–20% of collected fees, paid only after Aymen is paid).
 - Modify only on gate failure: `/home/aymen/Projects/murshid/src/reply/prompts/*` (one owner, prompts only).
 - Read-only inputs: `/home/aymen/Projects/Google-Maps-Scrapper/dubai_contact_list.csv` (477 data rows), `/home/aymen/Projects/murshid/`.
@@ -60,7 +60,7 @@
 
 - [ ] **Step 1: Create the Day-0 log skeleton**
 
-Write `/home/aymen/Projects/sales-pilot/day0-log.md` with one headed section per gate item (§6.1 tests, §6.2 test-number E2E, §6.3 wrong-price probe, §6.4 spot-check, §6.5 PayPal $1 test, §6.6 hosting path), each with `Command / Result / Evidence / Verdict` fields, dated 2026-12-05.
+Write `/home/aymen/Projects/sales-pilot/day0-log.md` with one headed section per gate item (§6.1 tests, §6.2 test-number E2E, §6.3 wrong-price probe, §6.4 spot-check, §6.5 payment-rail test, §6.6 hosting path), each with `Command / Result / Evidence / Verdict` fields, dated 2026-12-05.
 
 - [ ] **Step 2: Run the unit/integration suite**
 
@@ -160,7 +160,7 @@ Five verbatim templates, English primary: WhatsApp first touch (personalized lin
 
 - [ ] **Step 3: Write `close-deposit-checklist.md`**
 
-20-min call flow (diagnose → demo with their top-5 listings → pilot terms → invoice on the call), PayPal Goods & Services invoice steps in USD, the exact-amount rule ($249 / $248 / $149 / $148), and the evidence step: save transaction ID + available-balance screenshot (redacted) into the evidence pack; "pending" never counts as cleared.
+20-min call flow (diagnose → demo with their top-5 listings → pilot terms → invoice on the call), USD bank-transfer invoice steps (bank details, reference, fee split), the exact-amount rule ($249 / $248 / $149 / $148), and the evidence step: save the transfer reference + available-balance statement screenshot (redacted) into the evidence pack; "pending" never counts as cleared.
 
 - [ ] **Step 4: Write `contra-and-referrals.md`**
 
@@ -193,14 +193,14 @@ Shot list with exact clicks/inputs per step, the "wrong-price probe" moment to i
 
 Check every claim line in the script against `murshid/docs/demo-script.md`; delete any line the current demo cannot actually do. Record the check result in `day0-log.md`.
 
-### Task 6: Meta test-number E2E + hosting + PayPal gates (the only path to live claims)
+### Task 6: Meta test-number E2E + hosting + payment-rail gates (the only path to live claims)
 
 **Files:**
 - Modify: `/home/aymen/Projects/sales-pilot/day0-log.md` (§6.2, §6.5, §6.6)
 - Modify (only if a client-facing promise needs it): `/home/aymen/Projects/sales-pilot/pilot-agreement.md`
 
 **Interfaces:**
-- Consumes: Task 1 PASS; Aymen's Meta test assets (test number + allowlisted recipient), a free always-on host, and his PayPal login for the $1 test — these three inputs only Aymen can supply.
+- Consumes: Task 1 PASS; Aymen's Meta test assets (test number + allowlisted recipient), a free always-on host, and his USD bank-account details for the small test transfer — these three inputs only Aymen can supply.
 - Produces: measured first-reply latency + `delivery_status` evidence, cleared-money evidence, hosting decision. Until PASS, Tasks 7–8 use audit/Loom language only, never live-delivery promises.
 
 - [ ] **Step 1: Confirm test assets (Aymen input)**
@@ -215,9 +215,9 @@ Send one AR and one EN inbound to the test number. Expected evidence: grounded r
 
 If the target agency pattern (WhatsApp Business App on the public number) blocks Cloud API migration, the pilot default stands: test/new number first, public-number migration only with explicit client consent after go-live mechanics are proven. Record the decision rule in §6.2; no client is promised migration before deposit + Meta access.
 
-- [ ] **Step 4: Run the PayPal $1 gate (Aymen input)**
+- [ ] **Step 4: Run the payment-rail gate (Aymen input)**
 
-Aymen sends a $1 Goods & Services invoice to himself/the test account and records: does it clear to available balance, what hold (if any) applies, and can USD be withdrawn DZ-side? Record in §6.5. If any answer is no, write the fallback rail (named, concrete) into `pilot-agreement.md` close terms before Task 8 — unnamed fallbacks are a fail.
+Aymen makes a small test transfer into the USD bank account (or has the bank confirm the SWIFT/IBAN details in writing) and records: does USD arrive and show as available, what fees apply on each side, and how long it takes. Record in §6.5. If receiving is unconfirmed, write the fallback rail (named, concrete) into `pilot-agreement.md` close terms before Task 8 — unnamed fallbacks are a fail.
 
 - [ ] **Step 5: Decide hosting (Aymen input)**
 
@@ -269,11 +269,11 @@ If <1 deposit after ≥300 touch events and ≥8 held calls: stop niche #1 and r
 
 - [ ] **Step 1: Run the close call**
 
-Follow `close-deposit-checklist.md` exactly: diagnose current response process → demo reloaded with their top-5 listings (≤10 min prep) → pilot terms → send the PayPal invoice on the call. Price objection → offer the pre-authorized $297 split; never improvise new terms live.
+Follow `close-deposit-checklist.md` exactly: diagnose current response process → demo reloaded with their top-5 listings (≤10 min prep) → pilot terms → send the USD bank-transfer invoice on the call. Price objection → offer the pre-authorized $297 split; never improvise new terms live.
 
 - [ ] **Step 2: Capture cleared evidence**
 
-Save PayPal transaction ID + available-balance screenshot (redacted) into the client evidence folder; log `depositCleared` date in `day0-log.md`. Pending/hold ≠ cleared — if funds are held, record the expected release timestamp and do not start public-number work.
+Save the transfer reference + available-balance statement screenshot (redacted) into the client evidence folder; log `depositCleared` date in `day0-log.md`. Pending/hold ≠ cleared — if funds are held, record the expected release timestamp and do not start public-number work.
 
 - [ ] **Step 3: Start the agreement clock**
 

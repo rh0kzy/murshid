@@ -4,9 +4,9 @@ Date: 2026-12-05 · Status: approved by Aymen Belkadi (approach + offer, 2026-12
 
 ## 1. Intent and why
 
-Aymen Belkadi, solo full-stack + AI engineer, needs **at least one paying client with money received by 31/12/2026 23:59**, selling worldwide from Algeria, with **0 budget** (no ads, no paid hosting or tools), payment via PayPal (RedotPay Visa is his spending card, not a client payment rail), and assets he already owns: PC, OpenCode subscription, MausBot teams, and existing code in `/home/aymen/Projects` — principally `murshid` (WhatsApp AI assistant SaaS built for real-estate agents, multi-tenant, grounded reply engine, hot-lead alerts), `Google-Maps-Scrapper` (contains a 477-contact Dubai property list), and `EstateFlow` (local-first Electron CRM).
+Aymen Belkadi, solo full-stack + AI engineer, needs **at least one paying client with money received by 31/12/2026 23:59**, selling worldwide from Algeria, with **0 budget** (no ads, no paid hosting or tools), payment by USD bank transfer to his USD bank account (RedotPay Visa is his spending card, not a client payment rail), and assets he already owns: PC, OpenCode subscription, MausBot teams, and existing code in `/home/aymen/Projects` — principally `murshid` (WhatsApp AI assistant SaaS built for real-estate agents, multi-tenant, grounded reply engine, hot-lead alerts), `Google-Maps-Scrapper` (contains a 477-contact Dubai property list), and `EstateFlow` (local-first Electron CRM).
 
-Success is defined as a **cleared PayPal payment**, not signups, replies, or a verbal yes.
+Success is defined as a **cleared USD bank transfer**, not signups, replies, or a verbal yes.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -47,7 +47,7 @@ Distribution decided alongside: direct manual outreach primary (WhatsApp to publ
 
 **"30-Second Lead Response Pilot" for boutique Dubai/Gulf agencies** — connected to the agency's own WhatsApp number (test/new number if migration is blocked), replies to property inquiries grounded only in the agency's imported listings, qualifies buy/rent · area · budget · timeline, books no-show-safe follow-ups per approved scripts, and instantly alerts the agent on hot leads or low confidence (human handoff). Owner keeps number, data, and leads; everything runs on client accounts.
 
-**Price:** founding pilot **$497 total — $249 deposit now, $248 at go-live — then monthly care**. Pre-authorized fallback on a price objection during the call: $297 total, still upfront-gated. Normal list price after the founding pilot: higher (planner's reference: $1,497 setup + $199/mo); exact normal price is a builder/user call after first payment, not before. PayPal Goods & Services invoice only; work on a public number starts only after deposit clears and Meta access exists.
+**Price:** founding pilot **$497 total — $249 deposit now, $248 at go-live — then monthly care**. Pre-authorized fallback on a price objection during the call: $297 total, still upfront-gated. Normal list price after the founding pilot: higher (planner's reference: $1,497 setup + $199/mo); exact normal price is a builder/user call after first payment, not before. USD bank transfer only (invoice in USD with Provider's bank details); work on a public number starts only after the deposit shows as credited and available and Meta access exists.
 
 **Pilot scope (frozen): ≤50 listings imported, AR/EN/FR grounded replies, qualification fields, hot-lead/low-confidence agent alerts (`murshid_lead_alert` template submitted day 1 of pilot, email/log fallback documented), demo scripts. Explicitly cut:** Instagram/Facebook channels, voice-note transcription, payments, viewing-calendar sync, dashboard redesign, EstateFlow sync API, self-serve signup.
 
@@ -60,7 +60,7 @@ Run and record output in a sales log before the first outreach claims a demo:
 2. Test-number end-to-end: inbound AR + EN message → grounded reply or handoff; agent alert reaches `notifications.status='sent'`.
 3. Wrong-price probe: ask the demo bot for a price/reference not in the KB → draft discarded, human handoff, no invented number.
 4. Spot-check 20 phone/email rows of `dubai_contact_list.csv` against public listings (still valid business contacts).
-5. PayPal: send a $1 test invoice to self; confirm USD receiving/withdrawal works DZ↔UAE, or name the fallback rail in the agreement before outreach.
+5. Payment rail: confirm the USD bank account can receive an international USD transfer (SWIFT/IBAN details correct, fees shown, how long until funds are available) with a small test transfer, or have the bank confirm the details in writing; record the result, or name the fallback rail in the agreement before outreach.
 6. Confirm the free always-on webhook host path (VM signup) or contractually default to client-hosted VPS/n8n.
 
 ## 7. Funnel targets and pre-committed pivots
@@ -86,13 +86,13 @@ Run and record output in a sales log before the first outreach claims a demo:
 
 - Day-0 results decide three defaults: (a) webhook host (free VM vs client VPS), (b) number path (migration vs test/new number), (c) LLM provider for the first real tenant (client-funded private-policy provider + daily cap). Settling these from Day-0 evidence does not change what gets built.
 - Demo polish is config/data only (`prisma/seed.ts`, demo scripts, `docs/demo-script.md`): a 45–60s recording per prospect reloaded with their top-5 listings (≤10 min prep). Code edits, if unavoidable, are restricted to `murshid/src/reply/prompts/*` under one owner.
-- Sales kit lives outside the repos: `sales-pilot/` folder at workspace root (pilot agreement, PayPal invoice template, 3-touch scripts, objection one-pagers) plus the outreach log CSV — zero merge risk with murshid.
+- Sales kit lives outside the repos: `sales-pilot/` folder at workspace root (pilot agreement, USD invoice template (bank details), 3-touch scripts, objection one-pagers) plus the outreach log CSV — zero merge risk with murshid.
 - Acceptance is the planner's table: tests green, wrong-price handoff proven, ≥300 logged touches by 16/12 or pivot fires, $249 deposit received by 31/12 23:59, client live on own accounts at $0 hosting cost to Aymen, testimonial numbers from DB metrics only.
 
 ## 10. Open questions for the human (non-blocking defaults in parentheses)
 
 1. Sending domain for cold email — do you have one? (Default: no — WhatsApp/LinkedIn first, published `info@` emails second; domain only after first payment.)
-2. PayPal receiving from UAE confirmed? (Default: Day-0 $1 test decides; fallback rail named in agreement if it fails.)
+2. USD bank-transfer receiving from UAE confirmed? (Default: Day-0 small test transfer decides; fallback rail named in agreement if it fails.)
 
 ## 11. Builder-check amendments (2026-12-05, supersede earlier text where they conflict)
 
@@ -106,7 +106,7 @@ Verdict of the fresh builder-check: blocked on six human decisions (T1–T7, car
 - Hosting rollback corrected in §8: queue state is not stateless.
 
 **Sequencing fix (resolves the Day-0 vs day-1 contradiction)**
-- Outreach may start after the *local* gate passes: tests/scenarios green with a reachable provider (note `scenarios:reply` and `demo:embed` need that provider — fake-provider green alone is not a pass), wrong-price probe passed, 20-row spot-check done, generic master Loom recorded. No prospect-facing claim about live Meta delivery, response-time numbers, or go-live dates until the test-number end-to-end, PayPal test, and hosting path pass.
+- Outreach may start after the *local* gate passes: tests/scenarios green with a reachable provider (note `scenarios:reply` and `demo:embed` need that provider — fake-provider green alone is not a pass), wrong-price probe passed, 20-row spot-check done, generic master Loom recorded. No prospect-facing claim about live Meta delivery, response-time numbers, or go-live dates until the test-number end-to-end, payment-rail test, and hosting path pass.
 - The "30-Second" name is an internal working title. Numeric response-time promises stay out of prospect copy and the contract until measured on the test number (latency was never measured in-repo); the contract guarantees measured mechanics (first-reply time from logs, go-live deadline), not the brand number.
 
 **MINOR settlements (builder's calls)**
@@ -121,7 +121,7 @@ Verdict of the fresh builder-check: blocked on six human decisions (T1–T7, car
 - M11 Pilot clock: day 14 runs from go-live; exit export = CSV of listings/leads/conversations + tenant JSON config.
 - M12 No landing page: Loom link + Contra listing only; avoids extra hosting and a domain dependency.
 - M13 Personalization line: from `reviews_count`/website for top-ranked prospects only; templated first line for the rest.
-- M14 Evidence pack (acceptance): PayPal transaction ID + available-balance screenshot (redacted), DB query outputs pinned to the client tenant slug (never the demo tenant), `sales-pilot/day0-log.md`. "Cleared" means available balance, not pending.
+- M14 Evidence pack (acceptance): bank transfer reference/credit advice + available-balance statement screenshot (redacted), DB query outputs pinned to the client tenant slug (never the demo tenant), `sales-pilot/day0-log.md`. "Cleared" means available balance, not pending.
 
 **Pivot-scope settlement (T10, builder's call pending Aymen's confirmation)**
 - The 16/12 pivot to clinics/salons is follow-up/reminder messages + a manual booking link only. No calendar integration is promised (murshid has a `viewing_booked` lead status, no calendar) — consistent with the §5 cuts.
