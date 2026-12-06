@@ -344,11 +344,29 @@ export class KnowledgeService implements KnowledgeServiceInterface {
   // ── Area aliases + thresholds ───────────────────────────────────────────
 
   private async canonicalizeArea(tenantId: string, area: string): Promise<string> {
+    const trimmed = area.trim();
     const aliasRow = await this.prisma.areaAlias.findFirst({
-      where: { tenantId, alias: area.trim() },
+      where: { tenantId, alias: { equals: trimmed, mode: 'insensitive' } },
       select: { canonicalName: true },
     });
-    return aliasRow?.canonicalName ?? area.trim();
+    if (aliasRow) return aliasRow.canonicalName;
+    // The model often returns a short area ("Marina", "Dubai Hills") while
+    // listings store the full community name. Resolve against the tenant's
+    // real listing areas: exact first, then a UNIQUE partial match; an
+    // ambiguous name is left as-is rather than silently filtering to zero.
+    const areas = await this.prisma.listing.findMany({
+      where: { tenantId },
+      distinct: ['area'],
+      select: { area: true },
+    });
+    const names = areas.map((row) => row.area);
+    const lower = trimmed.toLowerCase();
+    const exact = names.find((name) => name.toLowerCase() === lower);
+    if (exact) return exact;
+    const partial = names.filter(
+      (name) => name.toLowerCase().includes(lower) || lower.includes(name.toLowerCase()),
+    );
+    return partial.length === 1 ? partial[0]! : trimmed;
   }
 
   private async loadAreaAliases(tenantId: string, area: string): Promise<string[]> {

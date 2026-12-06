@@ -139,6 +139,17 @@ describe('tenant isolation (integration)', () => {
     expect(result.listings.some((hit) => hit.listingId === t1Id)).toBe(false);
   });
 
+  it('resolves a short area name to the tenant listing area instead of filtering to zero', async () => {
+    if (!tenantAId) return;
+    const result = await knowledge().retrieve({
+      tenantId: tenantAId,
+      query: QUERY,
+      filters: { area: 'Marina' },
+    });
+    expect(result.unavailable).toBe(false);
+    expect(result.listings.map((hit) => hit.listingId)).toContain(listingIds.get('T1A'));
+  });
+
   it('embedListing never writes outside the tenant (guard SQL)', async () => {
     if (!tenantAId) return;
     // Attempt to embed tenant B's listing while claiming tenant A: must no-op.
