@@ -1,6 +1,6 @@
 # Murshid
 
-WhatsApp AI assistant for real estate agents — built by **Massar Agency** as a multi-tenant SaaS.
+WhatsApp AI assistant for real estate agents, delivered as a multi-tenant SaaS.
 Murshid answers property inquiries on WhatsApp (Instagram and Facebook later) in **Arabic, English and French**, qualifies buyers, and alerts the human agent when a lead is hot or when the bot is not confident.
 
 **Status:** foundation + real WhatsApp Cloud API integration + real LLM reply engine (multilingual understanding, grounded generation, deterministic verifier, confidence gates, human handoff, conversation memory, debounce, abuse protection) with **provider-independent chat and embeddings** (Mistral, any OpenAI-compatible endpoint, local Ollama). Deterministic tests cover every gate; real-provider transcript/eval scripts exist for evidence. A **fictional, clearly-labelled demo dataset** is included for prospect recordings (see [Demo](#demo-fictional-data)). **Verified here:** migrations, seed, demo load/reset/remove, all P0 dashboard endpoints, unit/integration tests, both builds, a clean clone, a live Gemini `gemini-3.1-flash-lite` chat call (HTTP 200 through the OpenAI-compatible endpoint), and **live Meta WhatsApp delivery end-to-end** (test number + permanent System User token): signed webhook inbound → tenant resolution → grounded replies in English and Arabic delivered and read back, plus the low-confidence path (holding message delivered + human handoff) when no listing matches. Observed happy-path latency on those live tests was ~3–10s per turn (provider-dependent; no percentile is claimed). Chat calls fail over from the primary provider to a configured secondary on transient errors (`CHAT_FALLBACK_PROVIDER`). **Not verified here:** live Ollama embeddings, a production phone number, and App Review; no demo metric is presented as a real result.
@@ -613,7 +613,7 @@ Reply in WhatsApp to follow up with the customer.
   5. `{{5}}` — timeline or `—`
   6. `{{6}}` — short reason/summary (why hot or handoff reason)
 
-- **Footer:** optional `Murshid by Massar Agency`
+- **Footer:** optional `Murshid`
 - **Buttons:** optional URL button to your admin dashboard (not required). A `wa.me` deep link to the customer chat is included in free-form alerts; template parameters are plain text.
 
 After approval, configure per tenant: `alertConfig.whatsappTemplate = { "name": "murshid_lead_alert", "language": "en_US" }`. If not configured and the agent window is closed, the system records `outside_window_no_template` and falls back to email/log.
@@ -661,7 +661,7 @@ After approval, configure per tenant: `alertConfig.whatsappTemplate = { "name": 
 
 ## Owner dashboard (`dashboard/`)
 
-A separate Next.js (App Router, TypeScript strict, Tailwind, shadcn/ui, Recharts) operator dashboard for Massar Agency lives in [`dashboard/`](dashboard/). It is bilingual (English/Arabic with RTL), supports light/dark themes, and shows real backend data only (no hardcoded numbers; empty/loading/error states everywhere). Inbox and overview views poll for live updates.
+A separate Next.js (App Router, TypeScript strict, Tailwind, shadcn/ui, Recharts) operator dashboard lives in [`dashboard/`](dashboard/). It is bilingual (English/Arabic with RTL), supports light/dark themes, and shows real backend data only (no hardcoded numbers; empty/loading/error states everywhere). Inbox and overview views poll for live updates.
 
 **Security model:** the NestJS `ADMIN_API_KEY` is used **server-side only** (server components / route handlers / server actions) and is never sent to the browser. Operator login uses credentials from environment variables with **bcrypt-hashed password comparison**, an **httpOnly signed session cookie** (JWT/HMAC), **login rate limiting**, **CSRF protection** on mutations, and secure headers. The dashboard fails closed if required environment variables are missing. Phone numbers are masked by default with an explicit operator reveal action.
 
