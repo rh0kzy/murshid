@@ -74,7 +74,27 @@ export class ReplyEngineService {
     const usage: LlmUsageRecord[] = [];
     const config = input.tenant.replyConfig;
     const chatProviderName = this.llmFactory.chatProviderName(config.chatProvider);
-    const provider = this.llmFactory.createChat(config.chatProvider);
+    const fallbackProviderName = this.llmFactory.fallbackChatProviderName(chatProviderName);
+    let allowFallback = Boolean(fallbackProviderName);
+    if (fallbackProviderName) {
+      try {
+        assertDataPolicyAllowed({
+          providerName: fallbackProviderName,
+          policy: dataPolicyForProvider(fallbackProviderName, this.env),
+          isDemoTenant: input.tenant.isDemo ?? false,
+          allowRealTenantOverride: this.env.ALLOW_REAL_TENANT_DATA_ON_MAY_TRAIN_PROVIDERS,
+        });
+      } catch (error) {
+        allowFallback = false;
+        logger.warn({
+          msg: 'chat fallback provider blocked by data policy',
+          tenantId: input.tenant.id,
+          provider: fallbackProviderName,
+          reason: String((error as Error).message).slice(0, 200),
+        });
+      }
+    }
+    const provider = this.llmFactory.createChatWithFallback(config.chatProvider, allowFallback);
     const model = config.model ?? this.llmFactory.defaultChatModel(chatProviderName);
     const reliableJsonMode = this.llmFactory.reliableJsonMode(config.chatProvider);
     // Native structured output stops the model from omitting required keys.
@@ -227,6 +247,9 @@ export class ReplyEngineService {
         tenantId: input.tenant.id,
         query: customerText,
         filters: toRetrievalFilters(entities),
+        // A budget from an earlier turn must not silently exclude every
+        // listing for a new search; a budget stated in THIS turn is hard.
+        relaxBudgetOnEmpty: !hasCurrentTurnBudget(understanding.entities),
       });
     }
     timings.retrieval = Date.now() - retrievalStarted;
@@ -645,6 +668,16 @@ export function holdingFor(
 ): string {
   const messages = tenant.replyConfig.holdingMessages;
   return messages[replyLanguageFor(language)];
+}
+
+/** True when the customer stated a budget in the current turn (hard constraint). */
+export function hasCurrentTurnBudget(
+  entities: ConversationEntities | undefined,
+): boolean {
+  return (
+    (typeof entities?.budgetMax === 'number' && Number.isFinite(entities.budgetMax)) ||
+    (typeof entities?.budgetMin === 'number' && Number.isFinite(entities.budgetMin))
+  );
 }
 
 export function toRetrievalFilters(entities: ConversationEntities): RetrievalFilters {

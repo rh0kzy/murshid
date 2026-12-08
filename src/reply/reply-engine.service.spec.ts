@@ -192,6 +192,8 @@ function harness(
     {
       chatProviderName: () => 'mistral',
       createChat: () => provider,
+      createChatWithFallback: () => provider,
+      fallbackChatProviderName: () => undefined,
       defaultChatModel: () => 'test-model',
       reliableJsonMode: () => true,
       reliableJsonSchema: () => true,
@@ -410,6 +412,8 @@ describe('ReplyEngineService', () => {
       {
         chatProviderName: () => 'mistral',
         createChat: () => provider,
+        createChatWithFallback: () => provider,
+        fallbackChatProviderName: () => undefined,
         defaultChatModel: () => 'test-model',
         reliableJsonMode: () => true,
         reliableJsonSchema: () => true,
@@ -440,6 +444,8 @@ describe('ReplyEngineService', () => {
       {
         chatProviderName: () => 'mistral',
         createChat: () => provider,
+        createChatWithFallback: () => provider,
+        fallbackChatProviderName: () => undefined,
         defaultChatModel: () => 'test-model',
         reliableJsonMode: () => true,
         reliableJsonSchema: () => true,
@@ -551,6 +557,8 @@ describe('ReplyEngineService', () => {
       {
         chatProviderName: () => 'openai-compatible',
         createChat: () => provider,
+        createChatWithFallback: () => provider,
+        fallbackChatProviderName: () => undefined,
         defaultChatModel: () => 'gemini-3.1-flash-lite',
         reliableJsonMode: () => false,
         reliableJsonSchema: () => false,
