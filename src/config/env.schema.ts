@@ -33,6 +33,10 @@ const EnvSchema = z.object({
   // kept as a legacy alias for CHAT_PROVIDER (resolved in parseEnv).
   LLM_PROVIDER: z.enum(['mistral', 'openai-compatible', 'ollama']).default('mistral'),
   CHAT_PROVIDER: z.enum(['mistral', 'openai-compatible', 'ollama']).optional(),
+  /** Optional secondary chat provider, used only after a transient primary failure. */
+  CHAT_FALLBACK_PROVIDER: z.enum(['mistral', 'openai-compatible', 'ollama']).optional(),
+  /** Model for the fallback provider (defaults to that provider's configured model). */
+  CHAT_FALLBACK_MODEL: z.string().optional(),
   EMBEDDING_PROVIDER: z.enum(['mistral', 'ollama']).default('mistral'),
 
   // --- Mistral (chat + embeddings) ---

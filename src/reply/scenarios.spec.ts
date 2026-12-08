@@ -57,6 +57,8 @@ function makeEngine(
       {
         chatProviderName: () => 'mistral',
         createChat: () => provider,
+        createChatWithFallback: () => provider,
+        fallbackChatProviderName: () => undefined,
         defaultChatModel: () => 'test-model',
         reliableJsonMode: () => true,
         reliableJsonSchema: () => true,

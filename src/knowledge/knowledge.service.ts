@@ -18,7 +18,7 @@ import type { ListingEmbeddingInput } from './embedding-text';
 import { resolveThresholds } from './retrieval.constants';
 import { scoreConfidence, topGap } from './confidence';
 import type { KnowledgeService as KnowledgeServiceInterface } from './knowledge.service.interface';
-import type { RetrievalInput, RetrievalResult, ListingHit, FaqHit } from './retrieval.types';
+import type { RetrievalFilters, RetrievalInput, RetrievalResult, ListingHit, FaqHit } from './retrieval.types';
 import type { Listing } from '@prisma/client';
 
 /**
@@ -210,10 +210,25 @@ export class KnowledgeService implements KnowledgeServiceInterface {
       const target = await this.embeddingTarget(input.tenantId);
       await this.assertNoMixedModels(input.tenantId, target.model);
       const embedding = await this.embedQuery(input, target);
-      const [listings, faqs] = await Promise.all([
+      const [initialListings, faqs] = await Promise.all([
         this.searchListings(input, embedding, topK),
         this.searchFaqs(input, embedding, topK),
       ]);
+      let listings = initialListings;
+      if (listings.length === 0 && input.relaxBudgetOnEmpty && hasBudgetFilter(input.filters)) {
+        listings = await this.searchListings(
+          { ...input, filters: withoutBudgetFilters(input.filters ?? {}) },
+          embedding,
+          topK,
+        );
+        if (listings.length > 0) {
+          logger.info({
+            msg: 'retrieval: remembered budget excluded all listings; relaxed price bounds',
+            tenantId: input.tenantId,
+            relaxedHits: listings.length,
+          });
+        }
+      }
       const gap = topGap(listings, faqs);
       const topScore = listings[0]?.score ?? faqs[0]?.score ?? null;
       const thresholds = await this.getThresholds(input.tenantId);
@@ -437,6 +452,16 @@ function toListingHit(row: Record<string, unknown>): ListingHit {
       portalUrl: (row['portalUrl'] as string | null) ?? null,
     },
   };
+}
+
+/** True when the filters carry any price bound. */
+export function hasBudgetFilter(filters: RetrievalFilters | undefined): boolean {
+  return filters?.priceMin !== undefined || filters?.priceMax !== undefined;
+}
+
+/** Copy of the filters with price bounds removed; structural filters kept. */
+export function withoutBudgetFilters(filters: RetrievalFilters): RetrievalFilters {
+  return { ...filters, priceMin: undefined, priceMax: undefined };
 }
 
 function toFaqHit(row: Record<string, unknown>): FaqHit {

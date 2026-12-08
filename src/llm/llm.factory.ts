@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ENV } from '../config/env.token';
 import type { Env } from '../config/env.schema';
+import { FailoverChatProvider } from './failover-chat.provider';
 import { MistralProvider } from './mistral.provider';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 import { OllamaEmbeddingProvider } from './ollama-embedding.provider';
@@ -48,6 +49,34 @@ export class LlmFactory {
       case 'ollama':
         return this.ollamaChat;
     }
+  }
+
+  /**
+   * Secondary provider used only when the primary fails transiently.
+   * Undefined when unset or identical to the primary (no self-failover).
+   */
+  fallbackChatProviderName(primaryName: ChatProviderName): ChatProviderName | undefined {
+    const name = this.env.CHAT_FALLBACK_PROVIDER;
+    if (!name || name === primaryName) return undefined;
+    return name;
+  }
+
+  /**
+   * Primary provider, optionally wrapped with the configured fallback.
+   * Callers pass `allowFallback: false` when the fallback is blocked by the
+   * tenant's data policy — the wrapper is then skipped entirely.
+   */
+  createChatWithFallback(override?: string, allowFallback = true): ChatProvider {
+    const primaryName = this.chatProviderName(override);
+    const primary = this.createChat(override);
+    const fallbackName = this.fallbackChatProviderName(primaryName);
+    if (!allowFallback || !fallbackName) return primary;
+    return new FailoverChatProvider(
+      primary,
+      this.createChat(fallbackName),
+      this.env.CHAT_FALLBACK_MODEL ?? this.defaultChatModel(fallbackName),
+      this.reliableJsonSchema(fallbackName),
+    );
   }
 
   createEmbedding(override?: string): EmbeddingProvider {

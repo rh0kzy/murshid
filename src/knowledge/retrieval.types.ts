@@ -23,6 +23,14 @@ export interface RetrievalInput {
   query: string;
   filters?: RetrievalFilters;
   topK?: number;
+  /**
+   * When true and the filtered listing search returns nothing, retry once
+   * without the price bounds (structural filters kept). Callers set this only
+   * when the budget came from conversation memory rather than the customer's
+   * current turn — a budget stated in the current turn is a hard constraint
+   * and must never be relaxed.
+   */
+  relaxBudgetOnEmpty?: boolean;
 }
 
 export type ConfidenceLevel = 'high' | 'medium' | 'low';
